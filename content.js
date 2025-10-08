@@ -2,8 +2,7 @@
 
 let currentTooltip = null;
 let isAutoTranslateEnabled = false; // 用于存储自动翻译开关的状态
-
-// 加载开关状态
+// 加载自动翻译开关状态
 chrome.storage.sync.get('isAutoTranslateEnabled', (result) => {
     isAutoTranslateEnabled = !!result.isAutoTranslateEnabled;
 });
@@ -50,14 +49,18 @@ function createTooltip(selectedText, position, isExpanded = false) {
         bottom: 40px; /* 定位在图标上方 */
         left: 50%;
         transform: translateX(-50%);
-        width: 400px;
+        width: 500px; /* 增加默认宽度以显示更多内容 */
         max-width: 90vw;
+        min-width: 300px; /* 设置最小宽度 */
+        min-height: 200px; /* 设置最小高度 */
         background: #333;
         color: white;
         padding: 12px;
         border-radius: 6px;
         box-shadow: 0 6px 16px rgba(0,0,0,0.35);
         text-align: left;
+        resize: both; /* 允许用户调整大小 */
+        overflow: auto; /* 确保内容在调整大小时正确显示 */
     `;
 
     // --- 面板内部内容 ---
@@ -80,6 +83,18 @@ function createTooltip(selectedText, position, isExpanded = false) {
     const resultBlock = document.createElement('div');
     resultBlock.style.cssText = 'min-height: 40px; max-height: 200px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; padding: 4px; background: rgba(255,255,255,0.05); border-radius: 4px; margin: 8px 0;';
 
+    // 折叠的 think 区域（用于显示后台的内部 think/debug 信息），默认折叠
+    const thinkDetails = document.createElement('details');
+    thinkDetails.style.cssText = 'margin-top:6px;';
+    const thinkSummary = document.createElement('summary');
+    thinkSummary.textContent = '内部信息 (think)';
+    thinkSummary.style.cssText = 'cursor: pointer; color: #bbb; font-size: 12px;';
+    const thinkPre = document.createElement('pre');
+    thinkPre.style.cssText = 'max-height:120px; overflow:auto; background:rgba(255,255,255,0.03); color:#ddd; padding:6px; border-radius:4px; margin-top:6px; white-space:pre-wrap;';
+    thinkPre.textContent = '';
+    thinkDetails.appendChild(thinkSummary);
+    thinkDetails.appendChild(thinkPre);
+
     // 底部操作栏
     const actionBar = document.createElement('div');
     actionBar.style.cssText = 'display: flex; gap: 8px; align-items: center; margin-top: 10px; border-top: 1px solid #555; padding-top: 8px;';
@@ -99,9 +114,35 @@ function createTooltip(selectedText, position, isExpanded = false) {
     actionBar.appendChild(statusSpan);
     actionBar.appendChild(autoTranslateLabel);
 
+    // 创建 think 操作按钮（复制 / 下载）并插入到 thinkDetails（在 thinkPre 之前）
+    const thinkToolbar = document.createElement('div');
+    thinkToolbar.style.cssText = 'display:flex; gap:6px; align-items:center; margin-bottom:6px;';
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.textContent = '复制';
+    copyBtn.dataset.etr = 'copy';
+    copyBtn.style.cssText = 'padding:4px 8px; font-size:12px; border-radius:4px; background:#555; color:#fff; border:none; cursor:pointer;';
+    copyBtn.disabled = true;
+
+    const downloadBtn = document.createElement('button');
+    downloadBtn.type = 'button';
+    downloadBtn.textContent = '下载日志';
+    downloadBtn.dataset.etr = 'download';
+    downloadBtn.style.cssText = 'padding:4px 8px; font-size:12px; border-radius:4px; background:#666; color:#fff; border:none; cursor:pointer;';
+    downloadBtn.disabled = true;
+
+    thinkToolbar.appendChild(copyBtn);
+    thinkToolbar.appendChild(downloadBtn);
+    // insert toolbar before the pre element inside thinkDetails
+    try { thinkDetails.insertBefore(thinkToolbar, thinkPre); } catch (e) { /* ignore if insert fails */ }
+    // attach refs so startTranslation can enable/disable them
+    try { thinkPre._copyBtn = copyBtn; thinkPre._downloadBtn = downloadBtn; } catch (e) { }
+
     panel.appendChild(title);
     panel.appendChild(details);
     panel.appendChild(resultBlock);
+    panel.appendChild(thinkDetails);
     panel.appendChild(actionBar);
     tooltip.appendChild(panel);
 
@@ -190,15 +231,19 @@ function createTooltip(selectedText, position, isExpanded = false) {
         }
 
         // Horizontal placement: if cursor is on left third, show to the right; right third, show to the left; otherwise center
+        // For better positioning, also consider the panel width
         let left;
         const leftThreshold = sx + vw * 0.33;
         const rightThreshold = sx + vw * 0.66;
         if (cursorX < leftThreshold) {
-            left = cursorX + 15; // more on the right
+            // cursor on left, place panel to the right
+            left = cursorX + 15;
         } else if (cursorX > rightThreshold) {
-            left = cursorX - panelRect.width - 15; // place to the left
+            // cursor on right, place panel to the left
+            left = cursorX - panelRect.width - 15;
         } else {
-            left = cursorX - panelRect.width / 2; // center
+            // cursor in middle, center the panel on cursor
+            left = cursorX - panelRect.width / 2;
         }
 
         // Clamp horizontally within viewport
@@ -207,11 +252,55 @@ function createTooltip(selectedText, position, isExpanded = false) {
         if (left < minLeft) left = minLeft;
         if (left > maxLeft) left = maxLeft;
 
+        // If panel would still be too wide after clamping, adjust width
+        if (left === minLeft && (left + panelRect.width) > (sx + vw - 10)) {
+            panel.style.width = (sx + vw - left - 20) + 'px';
+        }
+
         tooltip.style.left = left + 'px';
         tooltip.style.top = top + 'px';
 
+        // 添加面板大小调整时的重新定位逻辑
+        let resizeTimeout;
+        const handleResize = () => {
+            clearTimeout(resizeTimeout);
+            resizeTimeout = setTimeout(() => {
+                const newPanelRect = panel.getBoundingClientRect();
+                const newVw = window.innerWidth;
+                const newVh = window.innerHeight;
+                const newSx = window.scrollX || window.pageXOffset;
+                const newSy = window.scrollY || window.pageYOffset;
+
+                // 重新计算水平位置
+                let newLeft = parseFloat(tooltip.style.left);
+                const newMinLeft = newSx + 10;
+                const newMaxLeft = newSx + newVw - newPanelRect.width - 10;
+
+                if (newLeft < newMinLeft) newLeft = newMinLeft;
+                if (newLeft > newMaxLeft) newLeft = newMaxLeft;
+
+                // 重新计算垂直位置
+                let newTop = parseFloat(tooltip.style.top);
+                const newMinTop = newSy + 10;
+                const newMaxTop = newSy + newVh - newPanelRect.height - 10;
+
+                if (newTop < newMinTop) newTop = newMinTop;
+                if (newTop > newMaxTop) newTop = newMaxTop;
+
+                tooltip.style.left = newLeft + 'px';
+                tooltip.style.top = newTop + 'px';
+            }, 100); // 延迟执行以避免频繁计算
+        };
+
+        // 监听面板大小变化
+        const resizeObserver = new ResizeObserver(handleResize);
+        resizeObserver.observe(panel);
+
+        // 存储resizeObserver以便后续清理
+        tooltip._resizeObserver = resizeObserver;
+
         // 开始翻译
-        startTranslation(tooltip);
+        startTranslation(tooltip, { thinkPre, thinkDetails });
     };
 
     icon.onclick = expandAndTranslate;
@@ -227,12 +316,67 @@ function createTooltip(selectedText, position, isExpanded = false) {
         chrome.storage.sync.set({ isAutoTranslateEnabled });
     };
 
+    // copy handler
+    copyBtn.addEventListener('click', async () => {
+        const txt = (thinkPre && thinkPre.textContent) ? thinkPre.textContent : '';
+        if (!txt) return;
+        try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                await navigator.clipboard.writeText(txt);
+            } else {
+                // fallback
+                const ta = document.createElement('textarea');
+                ta.value = txt;
+                ta.style.position = 'fixed'; ta.style.left = '-9999px';
+                document.body.appendChild(ta);
+                ta.select();
+                document.execCommand('copy');
+                ta.remove();
+            }
+            statusSpan.textContent = '已复制到剪贴板';
+            statusSpan.style.color = '#188038';
+            setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 1200);
+        } catch (err) {
+            statusSpan.textContent = '复制失败: ' + (err && err.message ? err.message : String(err));
+            statusSpan.style.color = '#d93025';
+            setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 2000);
+        }
+    });
+
+    // download handler
+    downloadBtn.addEventListener('click', () => {
+        const txt = (thinkPre && thinkPre.textContent) ? thinkPre.textContent : '';
+        if (!txt) return;
+        try {
+            const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `etr-think-${Date.now()}.txt`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 2000);
+            statusSpan.textContent = '已开始下载';
+            statusSpan.style.color = '#188038';
+            setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 1200);
+        } catch (err) {
+            statusSpan.textContent = '下载失败: ' + (err && err.message ? err.message : String(err));
+            statusSpan.style.color = '#d93025';
+            setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 2000);
+        }
+    });
+
     return tooltip;
 }
 
 // 移除 tooltip
 function removeTooltip() {
     if (currentTooltip) {
+        // 清理ResizeObserver
+        if (currentTooltip._resizeObserver) {
+            currentTooltip._resizeObserver.disconnect();
+        }
         currentTooltip.remove();
         currentTooltip = null;
     }
@@ -292,10 +436,12 @@ function translateText(text, onPartial) {
 }
 
 // 启动一次翻译（可由创建 tooltip 后立刻调用，或由按钮触发）
-async function startTranslation(tooltip) {
+async function startTranslation(tooltip, opts = {}) {
     const statusSpan = tooltip.statusSpan;
     const resultBlock = tooltip.resultBlock;
     const selectedText = tooltip.dataset.selectedText; // 从 data 属性获取
+    const thinkPre = opts.thinkPre;
+    const thinkDetails = opts.thinkDetails;
 
     if (tooltip.isTranslating) return;
     tooltip.isTranslating = true;
@@ -304,18 +450,39 @@ async function startTranslation(tooltip) {
     resultBlock.textContent = '';
 
     try {
-        const res = await translateText(selectedText, (cumulative) => {
+        const res = await translateText(selectedText, (cumulative, partial, think) => {
             resultBlock.textContent = cumulative || '';
             if (statusSpan.textContent === '正在连接...') {
                 statusSpan.textContent = '接收数据中...';
+            }
+            if (typeof think === 'string' && thinkPre) {
+                // append or replace think buffer; keep it small
+                try {
+                    thinkPre.textContent = think || '';
+                    // enable/disable buttons based on content
+                    try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                    try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                    // if think has content, keep details visible as collapsed by default
+                    if (think && think.trim().length > 0 && thinkDetails && !thinkDetails.hasAttribute('open')) {
+                        // do nothing to force user to expand manually; keep collapsed
+                    }
+                } catch (e) { /* ignore */ }
             }
         });
 
         const final = (res && typeof res === 'object') ? (res.final || '') : (res || '');
         const think = (res && typeof res === 'object') ? (res.think || '') : '';
 
-        // Store think content on the tooltip for later inspection, but do not display it
+        // Store think content on the tooltip for later inspection
         try { tooltip.dataset.think = think; } catch (e) { /* ignore if not allowed */ }
+        // Show think in the collapsed pre if provided
+        try {
+            if (thinkPre) {
+                thinkPre.textContent = think || '';
+                try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+            }
+        } catch (e) { }
 
         resultBlock.textContent = final || resultBlock.textContent || '无翻译内容';
         statusSpan.textContent = '翻译完成';
