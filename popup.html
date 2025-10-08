@@ -1,165 +1,25 @@
 <!DOCTYPE html>
-<html>
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <title>划词翻译设置</title>
-  <style>
-    /* --- 整体布局和字体 --- */
-    body {
-      width: 440px; /* 宽度加倍 */
-      padding: 15px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-      font-size: 14px;
-      line-height: 1.5;
-      color: #333;
-    }
-
-    /* --- 表单组：让每个设置项垂直堆叠 --- */
-    .form-group {
-      margin-bottom: 15px;
-    }
-
-    .form-group label {
-      display: block; /* 关键：让标签单独占一行 */
-      margin-bottom: 6px;
-      font-weight: 600;
-    }
-
-    /* --- 通用输入框和选择框样式 --- */
-    select, input[type="text"], input[type="password"], textarea {
-      width: 100%;
-      padding: 8px;
-      box-sizing: border-box;
-      border: 1px solid #ccc;
-      border-radius: 4px;
-      font-size: 14px;
-    }
-    
-    textarea {
-        resize: vertical;
-    }
-
-    /* --- 特殊行：用于放置源语言和目标语言 --- */
-    .form-row {
-      display: flex;
-      gap: 15px; /* 元素之间的间距 */
-      align-items: flex-start; /* 顶部对齐 */
-    }
-
-    .form-row .form-group {
-      flex: 1; /* 让两个语言选择框平分宽度 */
-      margin-bottom: 0; /* 在行内时，不需要底部的 margin */
-    }
-
-    /* --- 顶部 Header --- */
-    .header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 20px;
-    }
-    .header h3 {
-      margin: 0;
-      font-size: 18px;
-    }
-    .header .service-selector {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .header .service-selector label {
-        margin-bottom: 0;
-        font-weight: normal;
-    }
-    .header .service-selector select {
-        width: auto;
-        min-width: 120px;
-    }
-
-    /* --- 按钮和操作区域 --- */
-    .actions {
-      display: flex;
-      gap: 10px;
-    }
-    .actions button {
-      padding: 8px 12px;
-      border: none;
-      border-radius: 4px;
-      cursor: pointer;
-      font-size: 14px;
-      font-weight: 600;
-    }
-    .actions button#save {
-      background: #4285f4;
-      color: white;
-      flex-shrink: 0; /* 防止保存按钮被压缩 */
-    }
-    .actions button#save:hover {
-      background: #3367d6;
-    }
-
-    /* --- 测试区域的折叠面板 --- */
-    details {
-      flex: 1; /* 占据剩余空间 */
-    }
-    details summary {
-      padding: 8px 12px;
-      background: #f0f0f0;
-      border: 1px solid #ccc;
-      border-radius: 4px;
-      cursor: pointer;
-      text-align: center;
-      font-weight: 600;
-    }
-    details[open] summary {
-      border-bottom-left-radius: 0;
-      border-bottom-right-radius: 0;
-      border-bottom-color: #f0f0f0;
-    }
-    .test-content {
-      padding: 12px;
-      border: 1px solid #ccc;
-      border-top: none;
-      border-bottom-left-radius: 4px;
-      border-bottom-right-radius: 4px;
-    }
-    .test-content button {
-        margin-top: 8px;
-    }
-    #test { background: #34a853; }
-    #test:hover { background: #2c8a42; }
-    #testTranslate { background: #fbbc04; color: #000; }
-    #testTranslate:hover { background: #f2ae02; }
-    #status {
-        margin-top: 10px;
-        font-size: 12px;
-        color: #555;
-        white-space: pre-wrap;
-        line-height: 1.4;
-    }
-    #testResult {
-      margin-top: 10px;
-      background:#f5f5f5;
-      padding:8px;
-      border-radius:4px;
-      max-height:160px;
-      overflow:auto;
-      white-space:pre-wrap;
-      word-break: break-word;
-    }
-  </style>
+  <link rel="stylesheet" href="settings.css">
 </head>
-<body>
+<body class="popup">
+  <div class="settings-wrapper">
 
   <div class="header">
     <h3>翻译设置</h3>
-    <div class="service-selector">
-      <label>服务类型:</label>
-      <select id="serviceType">
-        <option value="ollama">Ollama (本地)</option>
-        <option value="openai">OpenAI / 其他</option>
-      </select>
-      <!-- 开发者模式已移除 -->
+    <div class="header-actions">
+      <div class="service-selector">
+        <label>服务类型:</label>
+        <select id="serviceType">
+          <option value="ollama">Ollama (本地)</option>
+          <option value="openai">OpenAI / 其他</option>
+        </select>
+        <!-- 开发者模式已移除 -->
+      </div>
+      <button id="openOptions" class="open-options" type="button">在新页面打开设置</button>
     </div>
   </div>
 
@@ -209,6 +69,11 @@
       <label for="requestTemplate">请求模板 (JSON):</label>
       <textarea id="requestTemplate" rows="4" placeholder='{"model": "{{model}}", "prompt": "{{prompt}}", "stream": true}'></textarea>
     </div>
+    <div class="form-group">
+      <label for="extraHeaders">自定义 Headers (JSON 对象，可选):</label>
+      <textarea id="extraHeaders" rows="3" placeholder='{"appid": ""}'></textarea>
+      <small style="display:block;margin-top:4px;color:#666;">示例: {"appid": "你的 AppID"}</small>
+    </div>
   </div>
 
   <div class="actions">
@@ -225,6 +90,8 @@
         <pre id="testResult"></pre>
       </div>
     </details>
+  </div>
+
   </div>
 
   <script src="popup.js"></script>

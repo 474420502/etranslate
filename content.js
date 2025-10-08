@@ -33,9 +33,15 @@ chrome.storage.local.get('panelSize', (result) => {
 
 // 使用防抖函数来保存面板尺寸，延迟500毫秒执行
 const savePanelSizeDebounced = debounce((newSize) => {
-    chrome.storage.local.set({ panelSize: newSize }).catch((err) => {
-        console.warn('保存面板尺寸时出错:', err);
-    });
+    try {
+        chrome.storage.local.set({ panelSize: newSize }, () => {
+            if (chrome.runtime.lastError) {
+                console.warn('保存面板尺寸时出错:', chrome.runtime.lastError.message || chrome.runtime.lastError);
+            }
+        });
+    } catch (err) {
+        console.warn('保存面板尺寸时出错 (sync):', err);
+    }
 }, 500);
 
 // 监听 storage 变化：当 isAutoTranslateEnabled 被设置为 true 时，如果当前有 tooltip 且还未展开，自动展开并开始翻译
@@ -102,8 +108,6 @@ function createTooltip(selectedText, position, isExpanded = false) {
     panel.style.left = '50%';
     panel.style.transform = 'translateX(-50%)';
     panel.style.width = `${savedPanelSize.width}px`; // 应用保存的宽度
-    // 使用保存的面板尺寸（保持 100% 原始大小）
-    panel.style.width = `${savedPanelSize.width}px`; // 应用保存的宽度
     panel.style.height = `${savedPanelSize.height}px`; // 应用保存的高度
     panel.style.maxWidth = '90vw';
     panel.style.minWidth = '300px';
@@ -115,7 +119,7 @@ function createTooltip(selectedText, position, isExpanded = false) {
     panel.style.boxShadow = '0 6px 16px rgba(0,0,0,0.35)';
     panel.style.textAlign = 'left';
     panel.style.resize = 'both'; // 允许用户调整大小
-    panel.style.overflow = 'hidden'; // 改为hidden，让内部元素控制滚动
+    panel.style.overflow = 'auto'; // 允许内部滚动，便于查看长翻译结果
     panel.style.flexDirection = 'column'; // **新增**: 垂直排列
     // panel should accept pointer events when visible
     panel.style.pointerEvents = 'auto';

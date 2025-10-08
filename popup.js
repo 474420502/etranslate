@@ -10,6 +10,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const apiKeyInput = document.getElementById('apiKey');
     const requestTemplateInput = document.getElementById('requestTemplate');
     const openaiSettings = document.getElementById('openaiSettings');
+    const extraHeadersInput = document.getElementById('extraHeaders');
+    const openOptionsBtn = document.getElementById('openOptions');
     const saveButton = document.getElementById('save');
     const testButton = document.getElementById('test');
     const statusDiv = document.getElementById('status');
@@ -135,6 +137,20 @@ document.addEventListener('DOMContentLoaded', () => {
         populateModels(FALLBACK_MODELS, chosen);
     };
 
+    if (openOptionsBtn) {
+        openOptionsBtn.addEventListener('click', () => {
+            try {
+                chrome.runtime.openOptionsPage(() => {
+                    if (chrome.runtime.lastError) {
+                        setStatus('无法打开设置页面: ' + chrome.runtime.lastError.message, '#d93025');
+                    }
+                });
+            } catch (err) {
+                setStatus('无法打开设置页面: ' + (err.message || err), '#d93025');
+            }
+        });
+    }
+
     const loadModels = async (endpoint, preferred, silent = false) => {
         const normalized = normalizeEndpoint(endpoint);
         if (!silent) setStatus('正在获取模型列表...');
@@ -191,7 +207,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiEndpoint', 'apiKey', 'requestTemplate'], (result) => {
+    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders'], (result) => {
         if (result.sourceLang) {
             sourceLangSelect.value = result.sourceLang;
         }
@@ -203,7 +219,22 @@ document.addEventListener('DOMContentLoaded', () => {
         const initialEndpoint = result.apiEndpoint || DEFAULT_BASE;
         apiEndpointInput.value = initialEndpoint;
         if (result.apiKey) apiKeyInput.value = result.apiKey;
-        if (result.requestTemplate) document.getElementById('requestTemplate').value = result.requestTemplate;
+        if (result.requestTemplate) requestTemplateInput.value = result.requestTemplate;
+        if (extraHeadersInput) {
+            if (result.extraHeaders) {
+                if (typeof result.extraHeaders === 'string') {
+                    extraHeadersInput.value = result.extraHeaders;
+                } else {
+                    try {
+                        extraHeadersInput.value = JSON.stringify(result.extraHeaders, null, 2);
+                    } catch (err) {
+                        extraHeadersInput.value = String(result.extraHeaders);
+                    }
+                }
+            } else {
+                extraHeadersInput.value = '';
+            }
+        }
         // show/hide OpenAI-specific fields
         const isOpenAI = serviceTypeSelect.value === 'openai';
         openaiSettings.style.display = isOpenAI ? 'block' : 'none';
@@ -229,8 +260,19 @@ document.addEventListener('DOMContentLoaded', () => {
         const targetLang = targetLangSelect.value;
         const apiEndpoint = normalizeEndpoint(apiEndpointInput.value);
         const apiKey = (apiKeyInput && apiKeyInput.value) ? apiKeyInput.value : '';
+        let extraHeaders = '';
+        if (extraHeadersInput && extraHeadersInput.value.trim()) {
+            const raw = extraHeadersInput.value.trim();
+            try {
+                const parsed = JSON.parse(raw);
+                extraHeaders = JSON.stringify(parsed);
+            } catch (err) {
+                setStatus('自定义 Headers JSON 解析失败: ' + err.message, '#d93025');
+                return;
+            }
+        }
 
-        const requestTemplate = document.getElementById('requestTemplate').value || '';
+        const requestTemplate = requestTemplateInput.value || '';
         const serviceType = serviceTypeSelect.value || 'ollama';
         const modelToSave = serviceType === 'ollama' ? modelSelect.value : (modelManualInput.value || modelSelect.value);
 
@@ -241,7 +283,8 @@ document.addEventListener('DOMContentLoaded', () => {
             targetLang,
             apiEndpoint,
             apiKey,
-            requestTemplate
+            requestTemplate,
+            extraHeaders
             // devMode has been removed
         }, () => {
             saveButton.textContent = '已保存';
@@ -343,6 +386,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (overrides.targetLang) payload.targetLang = overrides.targetLang;
                 if (overrides.apiKey) payload.apiKey = overrides.apiKey;
                 if (overrides.requestTemplate) payload.requestTemplate = overrides.requestTemplate;
+                if (overrides.extraHeaders) payload.extraHeaders = overrides.extraHeaders;
                 port.postMessage(payload);
             } catch (err) {
                 cleanup();
@@ -362,10 +406,20 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             // include explicit source/target so test uses chosen languages
             const apiKeyVal = apiKeyInput ? (apiKeyInput.value || '') : '';
+            let extraHeaders = '';
+            if (extraHeadersInput && extraHeadersInput.value.trim()) {
+                try {
+                    extraHeaders = JSON.stringify(JSON.parse(extraHeadersInput.value.trim()));
+                } catch (err) {
+                    testResultPre.textContent = '自定义 Headers JSON 解析失败: ' + err.message;
+                    return;
+                }
+            }
             const result = await runTestTranslation(text, {
                 sourceLang: sourceLangSelect.value,
                 targetLang: targetLangSelect.value,
-                apiKey: apiKeyVal
+                apiKey: apiKeyVal,
+                extraHeaders: extraHeaders
             });
             testResultPre.textContent = result || '[无结果]';
         } catch (err) {

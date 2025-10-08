@@ -68,7 +68,9 @@ export function buildOpenAIRequest(settings) {
 
     // 执行替换
     for (const placeholder in replacements) {
-        bodyStr = bodyStr.replaceAll(placeholder, replacements[placeholder]);
+        // Use a global RegExp to support environments without replaceAll
+        const esc = placeholder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        bodyStr = bodyStr.replace(new RegExp(esc, 'g'), replacements[placeholder]);
     }
 
     // 尝试解析以验证最终的 body 是否为有效的 JSON

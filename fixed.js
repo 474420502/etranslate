@@ -4,7 +4,9 @@ export const DEFAULT_SETTINGS = {
     model: 'llama3:latest',
     sourceLang: 'zh',
     targetLang: 'en',
-    apiEndpoint: 'http://localhost:11434' // 直接请求 Ollama
+    apiEndpoint: 'http://localhost:11434', // 直接请求 Ollama
+    serviceType: 'ollama',
+    extraHeaders: ''
 };
 
 export function sanitizeBaseUrl(url) {
@@ -94,8 +96,10 @@ export function loadSettings() {
                 sourceLang: result.sourceLang || DEFAULT_SETTINGS.sourceLang,
                 targetLang: result.targetLang || DEFAULT_SETTINGS.targetLang,
                 apiEndpoint: result.apiEndpoint || DEFAULT_SETTINGS.apiEndpoint,
+                serviceType: result.serviceType || DEFAULT_SETTINGS.serviceType,
                 apiKey: result.apiKey || '',
-                requestTemplate: result.requestTemplate || ''
+                requestTemplate: result.requestTemplate || '',
+                extraHeaders: result.extraHeaders || DEFAULT_SETTINGS.extraHeaders || ''
             });
         });
     });
@@ -315,10 +319,41 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
         }
         try {
             const payload = JSON.parse(text);
-            if (!isOpenAI && payload.response) {
+            if (isOpenAI) {
+                let finalContent = '';
+                const choices = Array.isArray(payload.choices) ? payload.choices : [];
+                choices.forEach((choice) => {
+                    if (choice && choice.message && typeof choice.message.content === 'string') {
+                        finalContent += choice.message.content;
+                    } else if (choice && typeof choice.text === 'string') {
+                        finalContent += choice.text;
+                    }
+                });
+                if (!finalContent && typeof payload.result === 'string') {
+                    finalContent = payload.result;
+                }
+                if (!finalContent && typeof payload.output_text === 'string') {
+                    finalContent = payload.output_text;
+                }
+                if (!finalContent && typeof payload.data === 'string') {
+                    finalContent = payload.data;
+                }
+                if (finalContent) {
+                    state.visibleCumulative += finalContent;
+                }
+                if (state.streamBuffer) {
+                    state.visibleCumulative += state.streamBuffer;
+                    state.streamBuffer = '';
+                }
+                const thinkText = typeof payload.think === 'string' ? payload.think : state.thinkBuffer || '';
+                safePostMessage(port, { done: true, final: state.visibleCumulative, think: thinkText }, isDisconnected);
+                return;
+            }
+
+            if (payload.response) {
                 processStreamChunk(port, state, payload.response, isDisconnected);
             }
-            if (!isOpenAI && payload.done) {
+            if (payload.done) {
                 if (state.streamBuffer) {
                     state.visibleCumulative += state.streamBuffer;
                     state.streamBuffer = '';

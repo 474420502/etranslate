@@ -37,7 +37,9 @@ chrome.runtime.onConnect.addListener((port) => {
     });
 
     port.onMessage.addListener(async (msg) => {
-        if (!msg || !msg.text) {
+        // Accept either msg.text, msg.prompt, or msg.messages (compatible with templates)
+        const incomingText = (msg && (msg.text || msg.prompt)) || (msg && msg.messages && msg.messages[0] && msg.messages[0].content) || '';
+        if (!msg || !incomingText) {
             safePostMessage(port, { error: '无效的请求' }, () => disconnected);
             return;
         }
@@ -56,10 +58,13 @@ chrome.runtime.onConnect.addListener((port) => {
         if (msg.apiKey) {
             settings.apiKey = msg.apiKey;
         }
+        if (msg.extraHeaders) {
+            settings.extraHeaders = msg.extraHeaders;
+        }
         // allow per-request overrides for source/target language
         const requestTarget = msg.targetLang || settings.targetLang;
         const requestSource = msg.sourceLang || settings.sourceLang;
-        const prompt = buildPrompt(msg.text, requestTarget, requestSource);
+        const prompt = buildPrompt(incomingText, requestTarget, requestSource);
 
         // 使用新的解析函数
         const apiUrl = resolveFetchUrl({ ...settings, serviceType });
@@ -69,7 +74,7 @@ chrome.runtime.onConnect.addListener((port) => {
             return;
         }
 
-        console.log('[etranslate] 请求到最终 URL: ${apiUrl}');
+        console.log(`[etranslate] 请求到最终 URL: ${apiUrl}`);
 
         try {
             if (abortController) {
@@ -86,6 +91,21 @@ chrome.runtime.onConnect.addListener((port) => {
             // build request body using requestTemplate if provided
             const template = (msg.requestTemplate || settings.requestTemplate || '').trim();
             const headers = { 'Content-Type': 'application/json' };
+            if (settings.extraHeaders) {
+                try {
+                    const parsedExtra = typeof settings.extraHeaders === 'string'
+                        ? JSON.parse(settings.extraHeaders)
+                        : settings.extraHeaders;
+                    if (parsedExtra && typeof parsedExtra === 'object') {
+                        for (const [key, value] of Object.entries(parsedExtra)) {
+                            if (value == null) continue;
+                            headers[key] = String(value);
+                        }
+                    }
+                } catch (err) {
+                    console.warn('解析额外请求头失败:', err);
+                }
+            }
 
             // determine if we should treat this as OpenAI-style (make available to streaming parser)
             const isOpenAI = serviceType === 'openai' || /openai|api\.openai\.com/i.test(apiUrl) || /\/v1\/chat\/completions/.test(apiUrl);
@@ -112,7 +132,13 @@ chrome.runtime.onConnect.addListener((port) => {
                     const messages = [{ role: 'user', content: prompt }];
                     const openaiBody = { model: settings.model, messages, stream: true };
                     body = JSON.stringify(openaiBody);
-                    if (settings.apiKey) headers['Authorization'] = `Bearer ${settings.apiKey}`;
+                    if (settings.apiKey) {
+                        if (/^(?:bearer|basic)\s+/i.test(settings.apiKey)) {
+                            headers['Authorization'] = settings.apiKey;
+                        } else {
+                            headers['Authorization'] = `Bearer ${settings.apiKey}`;
+                        }
+                    }
                 } else {
                     body = JSON.stringify({ model: settings.model, prompt, stream: true });
                 }
@@ -151,8 +177,20 @@ chrome.runtime.onConnect.addListener((port) => {
             }
 
             // At this point response.body exists and is a ReadableStream; read it directly
-            // Use the format-specific stream handler
-            await handleStreamResponseByFormat(response, port, () => disconnected, isOpenAI);
+            // If response.body is a ReadableStream (streaming), use the streaming handler.
+            // Otherwise, fall back to reading the full text and return it as a final result.
+            if (response.body && typeof response.body.getReader === 'function') {
+                await handleStreamResponseByFormat(response, port, () => disconnected, isOpenAI);
+            } else {
+                // Non-streaming response: read text and send as final
+                let text = '';
+                try {
+                    text = await response.text();
+                } catch (e) {
+                    text = '';
+                }
+                safePostMessage(port, { done: true, final: text, think: '' }, () => disconnected);
+            }
 
         } catch (err) {
             if (err && err.name === 'AbortError') {
