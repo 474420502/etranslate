@@ -10,7 +10,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const apiKeyInput = document.getElementById('apiKey');
     const requestTemplateInput = document.getElementById('requestTemplate');
     const openaiSettings = document.getElementById('openaiSettings');
-    const devModeCheckbox = document.getElementById('devMode');
     const saveButton = document.getElementById('save');
     const testButton = document.getElementById('test');
     const statusDiv = document.getElementById('status');
@@ -96,7 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiEndpoint', 'apiKey', 'requestTemplate', 'devMode'], (result) => {
+    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiEndpoint', 'apiKey', 'requestTemplate'], (result) => {
         if (result.sourceLang) {
             sourceLangSelect.value = result.sourceLang;
         }
@@ -109,7 +108,6 @@ document.addEventListener('DOMContentLoaded', () => {
         apiEndpointInput.value = initialEndpoint;
         if (result.apiKey) apiKeyInput.value = result.apiKey;
         if (result.requestTemplate) document.getElementById('requestTemplate').value = result.requestTemplate;
-        if (result.devMode) devModeCheckbox.checked = !!result.devMode;
         // show/hide OpenAI-specific fields
         const isOpenAI = serviceTypeSelect.value === 'openai';
         openaiSettings.style.display = isOpenAI ? 'block' : 'none';
@@ -148,8 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
             apiEndpoint,
             apiKey,
             requestTemplate
-            ,    // persist devMode too (checkbox value may have changed)
-            devMode: !!devModeCheckbox.checked
+            // devMode has been removed
         }, () => {
             saveButton.textContent = '已保存';
             setTimeout(() => {

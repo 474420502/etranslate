@@ -2,9 +2,55 @@
 
 let currentTooltip = null;
 let isAutoTranslateEnabled = false; // 用于存储自动翻译开关的状态
+let savedPanelSize = { width: 500, height: 250 }; // 面板默认尺寸，会被加载的尺寸覆盖
+
+// --- 辅助函数：防抖 ---
+function debounce(func, wait) {
+    let timeout;
+    return function executedFunction(...args) {
+        const later = () => {
+            clearTimeout(timeout);
+            func(...args);
+        };
+        clearTimeout(timeout);
+        timeout = setTimeout(later, wait);
+    };
+}
+
+// --- 加载持久化数据 ---
 // 加载自动翻译开关状态
 chrome.storage.sync.get('isAutoTranslateEnabled', (result) => {
     isAutoTranslateEnabled = !!result.isAutoTranslateEnabled;
+});
+// 加载用户调整过的面板尺寸
+chrome.storage.local.get('panelSize', (result) => {
+    if (result.panelSize && result.panelSize.width && result.panelSize.height) {
+        savedPanelSize = result.panelSize;
+    }
+});
+
+// 使用防抖函数来保存面板尺寸，延迟500毫秒执行
+const savePanelSizeDebounced = debounce((newSize) => {
+    chrome.storage.local.set({ panelSize: newSize });
+}, 500);
+
+// 监听 storage 变化：当 isAutoTranslateEnabled 被设置为 true 时，如果当前有 tooltip 且还未展开，自动展开并开始翻译
+chrome.storage.onChanged.addListener((changes, area) => {
+    if (!changes || !changes.isAutoTranslateEnabled) return;
+    const newVal = !!changes.isAutoTranslateEnabled.newValue;
+    isAutoTranslateEnabled = newVal;
+    try {
+        if (newVal && currentTooltip && currentTooltip.dataset.isExpanded !== 'true') {
+            // 触发图标的点击处理器以展开并开始翻译
+            if (currentTooltip.icon && typeof currentTooltip.icon.click === 'function') {
+                currentTooltip.icon.click();
+            } else if (currentTooltip.icon && typeof currentTooltip.icon.onclick === 'function') {
+                currentTooltip.icon.onclick();
+            }
+        }
+    } catch (e) {
+        console.warn('响应 isAutoTranslateEnabled 变化时出错:', e);
+    }
 });
 
 // 创建翻译结果显示的 tooltip
@@ -43,34 +89,35 @@ function createTooltip(selectedText, position, isExpanded = false) {
     // 翻译面板 (默认隐藏)
     const panel = document.createElement('div');
     panel.id = 'etranslate-panel';
-    panel.style.cssText = `
-        display: none; /* 默认隐藏 */
-        position: absolute;
-        bottom: 40px; /* 定位在图标上方 */
-        left: 50%;
-        transform: translateX(-50%);
-        width: 500px; /* 增加默认宽度以显示更多内容 */
-        max-width: 90vw;
-        min-width: 300px; /* 设置最小宽度 */
-        min-height: 200px; /* 设置最小高度 */
-        background: #333;
-        color: white;
-        padding: 12px;
-        border-radius: 6px;
-        box-shadow: 0 6px 16px rgba(0,0,0,0.35);
-        text-align: left;
-        resize: both; /* 允许用户调整大小 */
-        overflow: auto; /* 确保内容在调整大小时正确显示 */
-    `;
+    // **修改点**: 将样式设置分开，并应用加载的尺寸
+    panel.style.display = 'none'; /* 默认隐藏 */
+    panel.style.position = 'absolute';
+    panel.style.bottom = '40px'; /* 定位在图标上方 (展开前) */
+    panel.style.left = '50%';
+    panel.style.transform = 'translateX(-50%)';
+    panel.style.width = `${savedPanelSize.width}px`; // 应用保存的宽度
+    panel.style.height = `${savedPanelSize.height}px`; // 应用保存的高度
+    panel.style.maxWidth = '90vw';
+    panel.style.minWidth = '300px';
+    panel.style.minHeight = '200px'; // 仍然保留最小尺寸限制
+    panel.style.background = '#333';
+    panel.style.color = 'white';
+    panel.style.padding = '12px';
+    panel.style.borderRadius = '6px';
+    panel.style.boxShadow = '0 6px 16px rgba(0,0,0,0.35)';
+    panel.style.textAlign = 'left';
+    panel.style.resize = 'both'; // 允许用户调整大小
+    panel.style.overflow = 'hidden'; // 改为hidden，让内部元素控制滚动
+    panel.style.flexDirection = 'column'; // **新增**: 垂直排列
 
     // --- 面板内部内容 ---
     const title = document.createElement('div');
     title.textContent = '划词翻译';
-    title.style.cssText = 'font-weight: 600; margin-bottom: 8px;';
+    title.style.cssText = 'font-weight: 600; margin-bottom: 8px; flex-shrink: 0;'; // flex-shrink:0 防止标题被压缩
 
     // 折叠的原文区域
     const details = document.createElement('details');
-    details.style.cssText = 'margin-bottom: 10px;';
+    details.style.cssText = 'margin-bottom: 10px; flex-shrink: 0;';
     const summary = document.createElement('summary');
     summary.textContent = '显示原文';
     summary.style.cssText = 'cursor: pointer; color: #bbb; font-size: 13px;';
@@ -81,11 +128,12 @@ function createTooltip(selectedText, position, isExpanded = false) {
     details.appendChild(originalTextDiv);
 
     const resultBlock = document.createElement('div');
-    resultBlock.style.cssText = 'min-height: 40px; max-height: 200px; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; padding: 4px; background: rgba(255,255,255,0.05); border-radius: 4px; margin: 8px 0;';
+    // **修改点**: 使用flex-grow让结果区域自动填充剩余空间
+    resultBlock.style.cssText = 'flex-grow: 1; overflow-y: auto; white-space: pre-wrap; line-height: 1.5; padding: 4px; background: rgba(255,255,255,0.05); border-radius: 4px; margin: 8px 0;';
 
-    // 折叠的 think 区域（用于显示后台的内部 think/debug 信息），默认折叠
+    // 折叠的 think 区域
     const thinkDetails = document.createElement('details');
-    thinkDetails.style.cssText = 'margin-top:6px;';
+    thinkDetails.style.cssText = 'margin-top:6px; flex-shrink: 0;';
     const thinkSummary = document.createElement('summary');
     thinkSummary.textContent = '内部信息 (think)';
     thinkSummary.style.cssText = 'cursor: pointer; color: #bbb; font-size: 12px;';
@@ -95,14 +143,29 @@ function createTooltip(selectedText, position, isExpanded = false) {
     thinkDetails.appendChild(thinkSummary);
     thinkDetails.appendChild(thinkPre);
 
+    // ... [thinkToolbar, copyBtn, downloadBtn 的代码保持不变] ...
+    const thinkToolbar = document.createElement('div');
+    thinkToolbar.style.cssText = 'display:flex; gap:6px; align-items:center; margin-bottom:6px;';
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button'; copyBtn.textContent = '复制'; copyBtn.dataset.etr = 'copy';
+    copyBtn.style.cssText = 'padding:4px 8px; font-size:12px; border-radius:4px; background:#555; color:#fff; border:none; cursor:pointer;';
+    copyBtn.disabled = true;
+    const downloadBtn = document.createElement('button');
+    downloadBtn.type = 'button'; downloadBtn.textContent = '下载日志'; downloadBtn.dataset.etr = 'download';
+    downloadBtn.style.cssText = 'padding:4px 8px; font-size:12px; border-radius:4px; background:#666; color:#fff; border:none; cursor:pointer;';
+    downloadBtn.disabled = true;
+    thinkToolbar.appendChild(copyBtn); thinkToolbar.appendChild(downloadBtn);
+    try { thinkDetails.insertBefore(thinkToolbar, thinkPre); } catch (e) { /* ignore */ }
+    try { thinkPre._copyBtn = copyBtn; thinkPre._downloadBtn = downloadBtn; } catch (e) { }
+
+
     // 底部操作栏
     const actionBar = document.createElement('div');
-    actionBar.style.cssText = 'display: flex; gap: 8px; align-items: center; margin-top: 10px; border-top: 1px solid #555; padding-top: 8px;';
+    actionBar.style.cssText = 'display: flex; gap: 8px; align-items: center; margin-top: 10px; border-top: 1px solid #555; padding-top: 8px; flex-shrink: 0;';
 
     const statusSpan = document.createElement('span');
     statusSpan.style.cssText = 'flex: 1; font-size: 12px; color: #bbb;';
 
-    // 自动翻译开关
     const autoTranslateLabel = document.createElement('label');
     autoTranslateLabel.style.cssText = 'display: flex; align-items: center; gap: 6px; font-size: 12px; color: #bbb; cursor: pointer;';
     const autoTranslateCheckbox = document.createElement('input');
@@ -113,31 +176,6 @@ function createTooltip(selectedText, position, isExpanded = false) {
 
     actionBar.appendChild(statusSpan);
     actionBar.appendChild(autoTranslateLabel);
-
-    // 创建 think 操作按钮（复制 / 下载）并插入到 thinkDetails（在 thinkPre 之前）
-    const thinkToolbar = document.createElement('div');
-    thinkToolbar.style.cssText = 'display:flex; gap:6px; align-items:center; margin-bottom:6px;';
-
-    const copyBtn = document.createElement('button');
-    copyBtn.type = 'button';
-    copyBtn.textContent = '复制';
-    copyBtn.dataset.etr = 'copy';
-    copyBtn.style.cssText = 'padding:4px 8px; font-size:12px; border-radius:4px; background:#555; color:#fff; border:none; cursor:pointer;';
-    copyBtn.disabled = true;
-
-    const downloadBtn = document.createElement('button');
-    downloadBtn.type = 'button';
-    downloadBtn.textContent = '下载日志';
-    downloadBtn.dataset.etr = 'download';
-    downloadBtn.style.cssText = 'padding:4px 8px; font-size:12px; border-radius:4px; background:#666; color:#fff; border:none; cursor:pointer;';
-    downloadBtn.disabled = true;
-
-    thinkToolbar.appendChild(copyBtn);
-    thinkToolbar.appendChild(downloadBtn);
-    // insert toolbar before the pre element inside thinkDetails
-    try { thinkDetails.insertBefore(thinkToolbar, thinkPre); } catch (e) { /* ignore if insert fails */ }
-    // attach refs so startTranslation can enable/disable them
-    try { thinkPre._copyBtn = copyBtn; thinkPre._downloadBtn = downloadBtn; } catch (e) { }
 
     panel.appendChild(title);
     panel.appendChild(details);
@@ -197,12 +235,17 @@ function createTooltip(selectedText, position, isExpanded = false) {
         if (tooltip.dataset.isExpanded === 'true') return;
         tooltip.dataset.isExpanded = 'true';
 
-        // 显示面板并调整位置
-        panel.style.display = 'block';
-        icon.style.display = 'none'; // 隐藏图标，或者你可以保留它
+        // 显示面板并隐藏图标
+        panel.style.display = 'flex'; // 改为flex
+        icon.style.display = 'none';
 
-        // 将 tooltip 重新定位，因为现在它变大了
-        const panelRect = panel.getBoundingClientRect();
+        // **修改点**: 移除旧的 transform 和 bottom 样式，以便精确定位
+        panel.style.transform = 'none';
+        panel.style.bottom = 'auto';
+        panel.style.left = 'auto';
+
+        // 重新定位面板，此逻辑仅在首次展开时运行
+        const panelRect = panel.getBoundingClientRect(); // 获取应用了保存尺寸后的实际大小
         const vw = window.innerWidth;
         const vh = window.innerHeight;
         const sx = window.scrollX || window.pageXOffset;
@@ -210,107 +253,55 @@ function createTooltip(selectedText, position, isExpanded = false) {
         const cursorX = position.pageX;
         const cursorY = position.pageY;
 
-        // Determine vertical placement: prefer below if there's room, otherwise above; clamp to viewport
-        const spaceAbove = cursorY - sy;
-        const spaceBelow = vh - (cursorY - sy);
+        // 决定垂直位置
         let top;
-        if (spaceBelow >= panelRect.height + 20) {
-            // place below cursor
+        if (cursorY - sy + panelRect.height + 20 < vh) { // 检查下方是否有足够空间
             top = cursorY + 15;
-        } else if (spaceAbove >= panelRect.height + 20) {
-            // place above
+        } else { // 否则放在上方
             top = cursorY - panelRect.height - 15;
-        } else {
-            // not enough space either side — choose the side with more room and clamp to viewport
-            if (spaceBelow >= spaceAbove) {
-                // place as low as possible within viewport
-                top = sy + Math.max(10, vh - panelRect.height - 10);
-            } else {
-                top = sy + 10;
-            }
         }
+        // 确保不超出视口顶部和底部
+        top = Math.max(sy + 10, Math.min(top, sy + vh - panelRect.height - 10));
 
-        // Horizontal placement: if cursor is on left third, show to the right; right third, show to the left; otherwise center
-        // For better positioning, also consider the panel width
+        // 决定水平位置
         let left;
-        const leftThreshold = sx + vw * 0.33;
-        const rightThreshold = sx + vw * 0.66;
-        if (cursorX < leftThreshold) {
-            // cursor on left, place panel to the right
+        if (cursorX - sx + panelRect.width + 20 < vw) { // 检查右侧是否有足够空间
             left = cursorX + 15;
-        } else if (cursorX > rightThreshold) {
-            // cursor on right, place panel to the left
+        } else { // 否则放在左侧
             left = cursorX - panelRect.width - 15;
-        } else {
-            // cursor in middle, center the panel on cursor
-            left = cursorX - panelRect.width / 2;
         }
-
-        // Clamp horizontally within viewport
-        const minLeft = sx + 10;
-        const maxLeft = sx + vw - panelRect.width - 10;
-        if (left < minLeft) left = minLeft;
-        if (left > maxLeft) left = maxLeft;
-
-        // If panel would still be too wide after clamping, adjust width
-        if (left === minLeft && (left + panelRect.width) > (sx + vw - 10)) {
-            panel.style.width = (sx + vw - left - 20) + 'px';
-        }
+        // 确保不超出视口左侧和右侧
+        left = Math.max(sx + 10, Math.min(left, sx + vw - panelRect.width - 10));
 
         tooltip.style.left = left + 'px';
         tooltip.style.top = top + 'px';
 
-        // 添加面板大小调整时的重新定位逻辑
-        let resizeTimeout;
-        const handleResize = () => {
-            clearTimeout(resizeTimeout);
-            resizeTimeout = setTimeout(() => {
-                const newPanelRect = panel.getBoundingClientRect();
-                const newVw = window.innerWidth;
-                const newVh = window.innerHeight;
-                const newSx = window.scrollX || window.pageXOffset;
-                const newSy = window.scrollY || window.pageYOffset;
 
-                // 重新计算水平位置
-                let newLeft = parseFloat(tooltip.style.left);
-                const newMinLeft = newSx + 10;
-                const newMaxLeft = newSx + newVw - newPanelRect.width - 10;
+        // **修改点**: 重写 ResizeObserver 的回调函数
+        const handleResize = (entries) => {
+            if (!entries || !entries[0]) return;
+            const newSize = entries[0].contentRect;
+            // 更新全局变量，以便下次创建时使用
+            savedPanelSize.width = newSize.width;
+            savedPanelSize.height = newSize.height;
+            // 使用防抖函数保存新尺寸，避免频繁写入
+            savePanelSizeDebounced(savedPanelSize);
 
-                if (newLeft < newMinLeft) newLeft = newMinLeft;
-                if (newLeft > newMaxLeft) newLeft = newMaxLeft;
-
-                // 重新计算垂直位置
-                let newTop = parseFloat(tooltip.style.top);
-                const newMinTop = newSy + 10;
-                const newMaxTop = newSy + newVh - newPanelRect.height - 10;
-
-                if (newTop < newMinTop) newTop = newMinTop;
-                if (newTop > newMaxTop) newTop = newMaxTop;
-
-                tooltip.style.left = newLeft + 'px';
-                tooltip.style.top = newTop + 'px';
-            }, 100); // 延迟执行以避免频繁计算
+            // **核心**: 不再重新计算 left/top，让调整行为更自然
         };
 
-        // 监听面板大小变化
         const resizeObserver = new ResizeObserver(handleResize);
         resizeObserver.observe(panel);
-
-        // 存储resizeObserver以便后续清理
-        tooltip._resizeObserver = resizeObserver;
+        tooltip._resizeObserver = resizeObserver; // 存储以便后续清理
 
         // 开始翻译
         startTranslation(tooltip, { thinkPre, thinkDetails });
     };
 
     icon.onclick = expandAndTranslate;
-
-    // 如果启用了自动翻译，则直接展开
     if (isExpanded) {
         expandAndTranslate();
     }
-
-    // 监听开关变化并保存
     autoTranslateCheckbox.onchange = (e) => {
         isAutoTranslateEnabled = e.target.checked;
         chrome.storage.sync.set({ isAutoTranslateEnabled });
@@ -450,6 +441,9 @@ async function startTranslation(tooltip, opts = {}) {
     resultBlock.textContent = '';
 
     try {
+        // ensure retry counter exists
+        if (typeof tooltip._translateRetries !== 'number') tooltip._translateRetries = 0;
+
         const res = await translateText(selectedText, (cumulative, partial, think) => {
             resultBlock.textContent = cumulative || '';
             if (statusSpan.textContent === '正在连接...') {
@@ -484,12 +478,28 @@ async function startTranslation(tooltip, opts = {}) {
             }
         } catch (e) { }
 
+        // reset retry counter on success
+        try { tooltip._translateRetries = 0; } catch (e) { /* ignore */ }
+
         resultBlock.textContent = final || resultBlock.textContent || '无翻译内容';
         statusSpan.textContent = '翻译完成';
     } catch (error) {
         console.error('翻译过程错误:', error);
-        resultBlock.textContent = '翻译失败: ' + (error?.message || String(error));
-        statusSpan.textContent = '错误';
+        const msg = (error && error.message) ? error.message : String(error || '');
+
+        // 自动重试一次或两次，以应对 service worker 被短暂终止（Extension context invalidated）等情况
+        const isTransient = /Extension context invalidated/i.test(msg) || /翻译连接已关闭/i.test(msg);
+        if (isTransient && tooltip._translateRetries < 2) {
+            tooltip._translateRetries = (tooltip._translateRetries || 0) + 1;
+            statusSpan.textContent = '临时错误，正在重试... (' + tooltip._translateRetries + ')';
+            // small backoff before retry
+            setTimeout(() => {
+                try { startTranslation(tooltip, opts); } catch (e) { console.warn('重试启动失败:', e); }
+            }, 600 * tooltip._translateRetries);
+        } else {
+            resultBlock.textContent = '翻译失败: ' + msg;
+            statusSpan.textContent = '错误';
+        }
     } finally {
         tooltip.isTranslating = false;
     }
@@ -511,7 +521,11 @@ document.addEventListener('mouseup', async function (event) {
         // 根据开关状态决定是直接展开还是只显示图标
         createTooltip(selectedText, event, isAutoTranslateEnabled);
     } else {
-        removeTooltip();
+        // **修改点**: 只有在没有选择文本时才通过 mouseup 移除。
+        // 如果用户在页面其他地方选择了短文本，旧的 tooltip 也应该消失。
+        if (selectedText.length === 0) {
+            removeTooltip();
+        }
     }
 });
 
