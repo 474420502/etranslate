@@ -57,24 +57,33 @@ export function resolveFetchUrl(settings) {
 
 export function buildPrompt(text, targetLang, sourceLang) {
     const langDisplay = (lang) => {
-        if (!lang) return '目标语言';
-        if (lang === 'zh' || lang === 'zh-CN') return '中文（简体）';
-        if (lang === 'zh-TW' || lang === 'zh-Hant') return '中文（繁體）';
+        if (!lang) return 'the target language';
+        if (lang === 'zh' || lang === 'zh-CN') return 'Simplified Chinese';
+        if (lang === 'zh-TW' || lang === 'zh-Hant') return 'Traditional Chinese';
         if (lang === 'en') return 'English';
+        if (lang === 'ja') return 'Japanese';
         return lang;
     };
 
     const targetName = langDisplay(targetLang);
-    const sourceInstruction = (sourceLang && sourceLang !== 'auto') ? `源语言已指定为：${sourceLang}。请按此语言处理输入并直接翻译。\n\n` : '';
+    // 更新 sourceInstruction 为英文
+    const sourceInstruction = (sourceLang && sourceLang !== 'auto')
+        ? `Source Language Provided: ${langDisplay(sourceLang)}. Use this language to interpret the input.\n`
+        : '';
 
-    return `你是专业的翻译引擎。请执行以下步骤：\n` +
-        `1) 如果没有明确给出源语言，请先检测输入文本的语言，然后按要求翻译；\n` +
-        `2) 进行高质量、地道的翻译，保留专有名词、技术术语和数字格式；\n` +
-        `3) 保持原文的格式（例如换行、标点），如果有必要可适当改写以便目标语言流畅自然；\n` +
-        `4) 输出仅为翻译后的文本，不要添加额外解释、注释或语言检测的元信息；\n\n` +
-        `要翻译的目标语言：${targetName}\n` +
-        sourceInstruction +
-        `要翻译的内容：\n${text}`;
+    return `You are an expert multilingual translator. Your task is to provide a high-quality, idiomatic translation of the text provided.
+
+Follow these instructions precisely:
+1.  **Language Detection**: If the source language is not specified, first detect the language of the input text.
+2.  **Translation Quality**: Translate the text with high fidelity. The translation must be accurate, fluent, and sound natural to a native speaker of the target language.
+3.  **Preservation**: Faithfully preserve all proper nouns, technical terms, code snippets, and numerical formats (e.g., dates, currency, numbers).
+4.  **Formatting**: Maintain the original text's formatting, including line breaks, paragraphs, and punctuation. You may adjust sentence structure for grammatical correctness and fluency, but the overall layout must remain the same.
+5.  **Output Constraint (CRITICAL)**: Your output must consist ONLY of the translated text. Do not add any extra explanations, apologies, comments, or metadata like "Detected language:" or "Here is the translation:". The response should be the direct translation and nothing else.
+
+---
+Target Language: ${targetName}
+${sourceInstruction}Text to Translate:
+${text}`;
 }
 
 export function loadSettings() {

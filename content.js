@@ -33,7 +33,9 @@ chrome.storage.local.get('panelSize', (result) => {
 
 // 使用防抖函数来保存面板尺寸，延迟500毫秒执行
 const savePanelSizeDebounced = debounce((newSize) => {
-    chrome.storage.local.set({ panelSize: newSize });
+    chrome.storage.local.set({ panelSize: newSize }).catch((err) => {
+        console.warn('保存面板尺寸时出错:', err);
+    });
 }, 500);
 
 // 监听 storage 变化：当 isAutoTranslateEnabled 被设置为 true 时，如果当前有 tooltip 且还未展开，自动展开并开始翻译

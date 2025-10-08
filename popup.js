@@ -31,22 +31,103 @@ document.addEventListener('DOMContentLoaded', () => {
         return endpoint;
     };
 
+    const extractSizeFromName = (name) => {
+        if (!name || typeof name !== 'string') return '';
+        // common patterns: '-30b', '_30b', '30b', '7B', '13b'
+        const m = name.match(/(?:[-_]|\b)(\d+(?:\.\d+)?\s?(?:b|B|k|K|m|M))\b/);
+        if (m && m[1]) return m[1];
+        return '';
+    };
+
+    const formatBytes = (bytes) => {
+        if (bytes == null || bytes === '') return '';
+        const n = Number(bytes);
+        if (!isFinite(n)) return String(bytes);
+        const abs = Math.abs(n);
+        if (abs < 1024) return n + ' B';
+        if (abs < 1024 ** 2) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+        if (abs < 1024 ** 3) return (n / (1024 ** 2)).toFixed(1).replace(/\.0$/, '') + ' MB';
+        return (n / (1024 ** 3)).toFixed(2).replace(/\.00$/, '') + ' GB';
+    };
+
+    const formatFileSize = (val) => {
+        if (val == null) return '';
+        // if already a number
+        if (typeof val === 'number') return formatBytes(val);
+        // if string containing only digits
+        const digits = String(val).trim();
+        if (/^\d+$/.test(digits)) return formatBytes(parseInt(digits, 10));
+        // if string like '123456' with spaces
+        if (/^[\d\s]+$/.test(digits)) return formatBytes(parseInt(digits.replace(/\s+/g, ''), 10));
+        // otherwise return original (maybe already human readable)
+        return String(val);
+    };
+
     const populateModels = (models, preferred) => {
+        // models can be array of strings or objects from API; normalize to { value, label, original }
+        const normalized = (models || []).map((item) => {
+            if (!item) return null;
+            if (typeof item === 'string') {
+                return { value: item, label: item, original: null };
+            }
+            // item may be an object from some APIs
+            const name = item.name || item.model || item.id || String(item);
+            return { value: name, label: name, original: item };
+        }).filter(Boolean);
+
         modelSelect.innerHTML = '';
-        models.forEach((name) => {
+        normalized.forEach((entry) => {
+            const value = entry.value || entry.name || String(entry);
+            let label = entry.label || entry.name || value;
+
+            // build additional metadata parts: file size (formatted), parameter size, quantization level
+            const maybeObj = entry.original;
+            const parts = [];
+
+            // file size: item.size or metadata.size
+            const fileSizeRaw = maybeObj && (maybeObj.size || (maybeObj.metadata && maybeObj.metadata.size));
+            const fileSizeLabel = formatFileSize(fileSizeRaw);
+            if (fileSizeLabel) parts.push(fileSizeLabel);
+
+            // parameter size: could be '8.0B' or numeric; normalize to readable form
+            let paramSizeRaw = maybeObj && (maybeObj.parameter_size || maybeObj.parameters || maybeObj.parameterSize || (maybeObj.details && maybeObj.details.parameter_size));
+            if (!paramSizeRaw && maybeObj && typeof maybeObj === 'object' && maybeObj.parameters) paramSizeRaw = maybeObj.parameters;
+            if (paramSizeRaw) {
+                // normalize common '8.0B' or '8B' patterns to uppercase B
+                const ps = String(paramSizeRaw).replace(/\s+/g, '').toUpperCase();
+                parts.push(ps);
+            }
+
+            // quantization level
+            const quant = maybeObj && (maybeObj.quantization_level || maybeObj.quantizationLevel || maybeObj.quant || (maybeObj.details && maybeObj.details.quantization_level));
+            if (quant) parts.push(String(quant));
+
+            // merge additional parts if any (avoid duplicating if label already contains them)
+            if (parts.length) {
+                // if label already has parentheses appended from earlier heuristics, append extra parts after a space
+                if (/\(.+\)$/.test(label)) {
+                    label = `${label.slice(0, -1)}, ${parts.join(', ')})`;
+                } else {
+                    label = `${label} (${parts.join(', ')})`;
+                }
+            }
+
             const option = document.createElement('option');
-            option.value = name;
-            option.textContent = name;
+            option.value = value;
+            option.textContent = label;
             modelSelect.appendChild(option);
         });
 
-        if (preferred && models.includes(preferred)) {
-            modelSelect.value = preferred;
-        } else if (models.length > 0) {
-            modelSelect.value = models[0];
+        if (preferred) {
+            // try to select preferred by value
+            const found = normalized.find((m) => m.value === preferred);
+            if (found) modelSelect.value = preferred;
+            else if (normalized.length > 0) modelSelect.value = normalized[0].value;
+        } else if (normalized.length > 0) {
+            modelSelect.value = normalized[0].value;
         }
 
-        modelSelect.disabled = models.length === 0;
+        modelSelect.disabled = normalized.length === 0;
     };
 
     const fallbackPopulate = (preferred) => {
@@ -74,17 +155,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 throw new Error('无法解析返回数据: ' + text.slice(0, 200));
             }
 
-            const models = (data.models || [])
-                .map((item) => item && (item.name || item.model))
-                .filter((name, index, arr) => typeof name === 'string' && name && arr.indexOf(name) === index);
+            const raw = (data.models || []);
+            // normalize items to either string or object with .name
+            const mapped = raw.map((item) => {
+                if (!item) return null;
+                if (typeof item === 'string') return item;
+                const name = item.name || item.model || item.id || '';
+                return Object.assign({}, item, { name });
+            }).filter(Boolean);
 
-            if (!models.length) {
+            // dedupe by name preserving the first occurrence
+            const seen = new Set();
+            const unique = [];
+            mapped.forEach((it) => {
+                const nm = (typeof it === 'string') ? it : it.name;
+                if (!nm || seen.has(nm)) return;
+                seen.add(nm);
+                unique.push(it);
+            });
+
+            if (!unique.length) {
                 throw new Error('模型列表为空');
             }
 
-            populateModels(models, preferred);
+            populateModels(unique, preferred);
             if (!silent) {
-                setStatus(`模型加载成功，共 ${models.length} 个`);
+                setStatus(`模型加载成功，共 ${unique.length} 个`);
             }
         } catch (err) {
             console.warn('加载模型列表失败:', err);
