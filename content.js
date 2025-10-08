@@ -2,7 +2,7 @@
 
 let currentTooltip = null;
 let isAutoTranslateEnabled = false; // 用于存储自动翻译开关的状态
-let savedPanelSize = { width: 500, height: 250 }; // 面板默认尺寸，会被加载的尺寸覆盖
+let savedPanelSize = { width: 500, height: 480 }; // 面板默认尺寸，会被加载的尺寸覆盖
 let lastSelectionText = '';
 let pointerDownInsideTooltip = false;
 
@@ -86,6 +86,8 @@ function createTooltip(selectedText, position, isExpanded = false) {
         user-select: none;
         transition: transform 0.2s ease;
     `;
+    // ensure only the interactive children receive pointer events; container stays inert
+    icon.style.pointerEvents = 'auto';
     icon.onmouseover = () => { icon.style.transform = 'scale(1.1)'; };
     icon.onmouseout = () => { icon.style.transform = 'scale(1.0)'; };
     tooltip.appendChild(icon);
@@ -100,6 +102,8 @@ function createTooltip(selectedText, position, isExpanded = false) {
     panel.style.left = '50%';
     panel.style.transform = 'translateX(-50%)';
     panel.style.width = `${savedPanelSize.width}px`; // 应用保存的宽度
+    // 使用保存的面板尺寸（保持 100% 原始大小）
+    panel.style.width = `${savedPanelSize.width}px`; // 应用保存的宽度
     panel.style.height = `${savedPanelSize.height}px`; // 应用保存的高度
     panel.style.maxWidth = '90vw';
     panel.style.minWidth = '300px';
@@ -113,11 +117,23 @@ function createTooltip(selectedText, position, isExpanded = false) {
     panel.style.resize = 'both'; // 允许用户调整大小
     panel.style.overflow = 'hidden'; // 改为hidden，让内部元素控制滚动
     panel.style.flexDirection = 'column'; // **新增**: 垂直排列
+    // panel should accept pointer events when visible
+    panel.style.pointerEvents = 'auto';
 
     // --- 面板内部内容 ---
+    // header row: title on left, info (model / target) on same line to save vertical space
+    const headerRow = document.createElement('div');
+    headerRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px;';
     const title = document.createElement('div');
     title.textContent = '划词翻译';
-    title.style.cssText = 'font-weight: 600; margin-bottom: 8px; flex-shrink: 0;'; // flex-shrink:0 防止标题被压缩
+    title.style.cssText = 'font-weight: 600; flex-shrink: 0;'; // prevent shrinking
+    const infoRow = document.createElement('div');
+    infoRow.textContent = '';
+    infoRow.style.cssText = 'font-size:12px; color:#bbb; white-space:nowrap;';
+    // expose to tooltip for startTranslation updates
+    tooltip._infoRow = infoRow;
+    headerRow.appendChild(title);
+    headerRow.appendChild(infoRow);
 
     // 折叠的原文区域
     const details = document.createElement('details');
@@ -181,7 +197,7 @@ function createTooltip(selectedText, position, isExpanded = false) {
     actionBar.appendChild(statusSpan);
     actionBar.appendChild(autoTranslateLabel);
 
-    panel.appendChild(title);
+    panel.appendChild(headerRow);
     panel.appendChild(details);
     panel.appendChild(resultBlock);
     panel.appendChild(thinkDetails);
@@ -192,6 +208,7 @@ function createTooltip(selectedText, position, isExpanded = false) {
     tooltip.style.cssText = `
         position: absolute;
         z-index: 10000;
+        /* allow pointer events on the root so the icon remains clickable; panel is hidden when not expanded */
         pointer-events: auto;
     `;
     document.body.appendChild(tooltip);
@@ -243,6 +260,9 @@ function createTooltip(selectedText, position, isExpanded = false) {
         // 显示面板并隐藏图标
         panel.style.display = 'flex'; // 改为flex
         icon.style.display = 'none';
+        // panel is visible and will accept pointer events; icon is hidden
+        panel.style.pointerEvents = 'auto';
+        icon.style.pointerEvents = 'none';
 
         // **修改点**: 移除旧的 transform 和 bottom 样式，以便精确定位
         panel.style.transform = 'none';
@@ -493,6 +513,25 @@ async function startTranslation(tooltip, opts = {}) {
     statusSpan.textContent = '正在连接...';
     resultBlock.textContent = '';
 
+    // throughput tracking
+    let startTime = null;
+    let lastUpdateTime = null;
+    let totalChars = 0; // cumulative visible characters received
+    const charsToTokens = (chars) => Math.max(1, Math.round(chars / 4)); // crude est: 4 chars ~= 1 token
+
+    // read current model/target from storage and show in infoRow
+    try {
+        chrome.storage.sync.get(['model', 'targetLang'], (cfg) => {
+            try {
+                const modelName = (cfg && cfg.model) ? cfg.model : '';
+                const target = (cfg && cfg.targetLang) ? cfg.targetLang : '';
+                if (tooltip._infoRow) {
+                    tooltip._infoRow.textContent = (modelName ? ('模型: ' + modelName) : '') + (modelName && target ? ' · ' : '') + (target ? ('翻译为: ' + target) : '');
+                }
+            } catch (e) { /* ignore */ }
+        });
+    } catch (e) { /* ignore */ }
+
     try {
         // ensure retry counter exists
         if (typeof tooltip._translateRetries !== 'number') tooltip._translateRetries = 0;
@@ -501,6 +540,26 @@ async function startTranslation(tooltip, opts = {}) {
             // 再次检查 tooltip 是否仍存在
             if (!document.body.contains(tooltip)) return;
             resultBlock.textContent = cumulative || '';
+            // throughput accounting
+            try {
+                const now = Date.now();
+                if (startTime === null) {
+                    startTime = now;
+                    lastUpdateTime = now;
+                    totalChars = (cumulative || '').length;
+                } else {
+                    // update totals
+                    totalChars = (cumulative || '').length;
+                }
+
+                const elapsed = Math.max(0.001, (now - startTime) / 1000); // seconds
+                const charsPerSec = Math.round(totalChars / elapsed);
+                const estTokensPerSec = Math.round(charsToTokens(totalChars) / Math.max(0.001, elapsed));
+                // show transient throughput in statusSpan
+                statusSpan.textContent = `接收中 · ${charsPerSec} 字/秒 · 约 ${estTokensPerSec} t/s`;
+                statusSpan.style.color = '#bbb';
+                lastUpdateTime = now;
+            } catch (e) { /* ignore throughput errors */ }
             // If available, update copy button state (prefer visible translation)
             try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); else updateCopyBtnState(); } catch (e) { }
             if (statusSpan.textContent === '正在连接...') {
@@ -545,7 +604,20 @@ async function startTranslation(tooltip, opts = {}) {
 
         resultBlock.textContent = final || resultBlock.textContent || '无翻译内容';
         try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); else updateCopyBtnState(); } catch (e) { }
-        statusSpan.textContent = '翻译完成';
+        // final throughput summary
+        try {
+            const now = Date.now();
+            const elapsed = Math.max(0.001, ((now - (startTime || now)) / 1000));
+            const chars = totalChars || (final ? final.length : 0);
+            const charsPerSec = Math.round(chars / elapsed);
+            const estTokens = charsToTokens(chars);
+            const estTokensPerSec = Math.round(estTokens / elapsed);
+            statusSpan.textContent = `完成 · ${charsPerSec} 字/秒 · 平均 ${estTokensPerSec} t/s (${estTokens} t)`;
+            statusSpan.style.color = '#188038';
+        } catch (e) {
+            statusSpan.textContent = '翻译完成';
+            statusSpan.style.color = '#188038';
+        }
     } catch (error) {
         // 检查 tooltip 是否仍存在
         if (!document.body.contains(tooltip)) return;
@@ -586,6 +658,14 @@ document.addEventListener('mouseup', async function (event) {
         return;
     }
 
+    // 如果鼠标释放发生在交互元素上（链接、按钮、输入框、可编辑区域），不要创建 tooltip
+    try {
+        const interactiveSelector = 'a, button, input, textarea, select, [contenteditable="true"]';
+        if (event.target && event.target.closest && event.target.closest(interactiveSelector)) {
+            return;
+        }
+    } catch (e) { /* ignore */ }
+
     const selection = window.getSelection();
     const rawSelectedText = selection ? selection.toString() : '';
     const selectedText = rawSelectedText.trim();
@@ -615,7 +695,9 @@ document.addEventListener('mousedown', function (event) {
     if (pointerDownInsideTooltip) {
         return;
     }
-    removeTooltip({ clearSelection: true });
+    // Do not clear the user's selection when dismissing the tooltip on mousedown,
+    // to avoid interfering with normal click/focus behavior on the page.
+    removeTooltip({ clearSelection: false });
 });
 
 // 监听键盘事件，按 ESC 键移除 tooltip
