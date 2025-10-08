@@ -4,13 +4,13 @@ document.addEventListener('DOMContentLoaded', () => {
     const modelSelect = document.getElementById('model');
     const sourceLangSelect = document.getElementById('sourceLang');
     const targetLangSelect = document.getElementById('targetLang');
-    const apiBaseInput = document.getElementById('apiBaseUrl');
+    const apiEndpointInput = document.getElementById('apiEndpoint');
     const serviceTypeSelect = document.getElementById('serviceType');
     const modelManualInput = document.getElementById('modelManual');
     const apiKeyInput = document.getElementById('apiKey');
-    const apiGeneratePathInput = document.getElementById('apiGeneratePath');
     const requestTemplateInput = document.getElementById('requestTemplate');
     const openaiSettings = document.getElementById('openaiSettings');
+    const devModeCheckbox = document.getElementById('devMode');
     const saveButton = document.getElementById('save');
     const testButton = document.getElementById('test');
     const statusDiv = document.getElementById('status');
@@ -26,10 +26,10 @@ document.addEventListener('DOMContentLoaded', () => {
         statusDiv.style.color = color;
     };
 
-    const normalizeBase = (value) => {
+    const normalizeEndpoint = (value) => {
         const trimmed = (value || '').trim();
-        const base = trimmed || DEFAULT_BASE;
-        return base.replace(/\/$/, '');
+        const endpoint = trimmed || DEFAULT_BASE;
+        return endpoint;
     };
 
     const populateModels = (models, preferred) => {
@@ -55,12 +55,14 @@ document.addEventListener('DOMContentLoaded', () => {
         populateModels(FALLBACK_MODELS, chosen);
     };
 
-    const loadModels = async (baseUrl, preferred, silent = false) => {
-        const normalized = normalizeBase(baseUrl);
+    const loadModels = async (endpoint, preferred, silent = false) => {
+        const normalized = normalizeEndpoint(endpoint);
         if (!silent) setStatus('正在获取模型列表...');
 
         try {
-            const res = await fetch(normalized + '/api/tags', { method: 'GET' });
+            // For Ollama, assume /api/tags
+            const url = normalized + (normalized.includes('/api/tags') ? '' : '/api/tags');
+            const res = await fetch(url, { method: 'GET' });
             if (!res.ok) {
                 throw new Error(res.status + ' ' + res.statusText);
             }
@@ -94,7 +96,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiBaseUrl', 'apiKey', 'apiGeneratePath', 'requestTemplate'], (result) => {
+    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiEndpoint', 'apiKey', 'requestTemplate', 'devMode'], (result) => {
         if (result.sourceLang) {
             sourceLangSelect.value = result.sourceLang;
         }
@@ -103,11 +105,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (result.serviceType) serviceTypeSelect.value = result.serviceType;
 
-        const initialBase = result.apiBaseUrl || DEFAULT_BASE;
-        apiBaseInput.value = initialBase;
+        const initialEndpoint = result.apiEndpoint || DEFAULT_BASE;
+        apiEndpointInput.value = initialEndpoint;
         if (result.apiKey) apiKeyInput.value = result.apiKey;
-        if (result.apiGeneratePath) document.getElementById('apiGeneratePath').value = result.apiGeneratePath;
         if (result.requestTemplate) document.getElementById('requestTemplate').value = result.requestTemplate;
+        if (result.devMode) devModeCheckbox.checked = !!result.devMode;
         // show/hide OpenAI-specific fields
         const isOpenAI = serviceTypeSelect.value === 'openai';
         openaiSettings.style.display = isOpenAI ? 'block' : 'none';
@@ -122,7 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (result.model) modelManualInput.value = result.model;
         }
 
-        loadModels(initialBase, result.model || modelSelect.value).catch((err) => {
+        loadModels(initialEndpoint, result.model || modelSelect.value).catch((err) => {
             console.error('初始化模型列表失败:', err);
         });
     });
@@ -131,10 +133,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const model = modelSelect.value || FALLBACK_MODELS[0];
         const sourceLang = sourceLangSelect.value;
         const targetLang = targetLangSelect.value;
-        const apiBaseUrl = normalizeBase(apiBaseInput.value);
+        const apiEndpoint = normalizeEndpoint(apiEndpointInput.value);
         const apiKey = (apiKeyInput && apiKeyInput.value) ? apiKeyInput.value : '';
 
-        const apiGeneratePath = document.getElementById('apiGeneratePath').value || '';
         const requestTemplate = document.getElementById('requestTemplate').value || '';
         const serviceType = serviceTypeSelect.value || 'ollama';
         const modelToSave = serviceType === 'ollama' ? modelSelect.value : (modelManualInput.value || modelSelect.value);
@@ -144,10 +145,11 @@ document.addEventListener('DOMContentLoaded', () => {
             serviceType,
             sourceLang,
             targetLang,
-            apiBaseUrl,
+            apiEndpoint,
             apiKey,
-            apiGeneratePath,
             requestTemplate
+            ,    // persist devMode too (checkbox value may have changed)
+            devMode: !!devModeCheckbox.checked
         }, () => {
             saveButton.textContent = '已保存';
             setTimeout(() => {
@@ -155,11 +157,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }, 1000);
         });
 
-        loadModels(apiBaseUrl, model, true).catch(() => { });
+        loadModels(apiEndpoint, model, true).catch(() => { });
     });
 
-    apiBaseInput.addEventListener('change', () => {
-        loadModels(apiBaseInput.value, modelSelect.value).catch(() => { });
+    apiEndpointInput.addEventListener('change', () => {
+        loadModels(apiEndpointInput.value, modelSelect.value).catch(() => { });
     });
 
     serviceTypeSelect.addEventListener('change', () => {
@@ -170,7 +172,7 @@ document.addEventListener('DOMContentLoaded', () => {
             modelSelect.style.display = '';
             modelManualInput.style.display = 'none';
             // refresh models for Ollama
-            loadModels(apiBaseInput.value, modelSelect.value).catch(() => { });
+            loadModels(apiEndpointInput.value, modelSelect.value).catch(() => { });
         } else {
             modelSelect.style.display = 'none';
             modelManualInput.style.display = 'block';
@@ -178,8 +180,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     testButton.addEventListener('click', async () => {
-        const base = normalizeBase(apiBaseInput.value);
-        const url = base + '/api/tags';
+        const endpoint = normalizeEndpoint(apiEndpointInput.value);
+        // For test, assume Ollama /api/tags
+        const url = endpoint + (endpoint.includes('/api/tags') ? '' : '/api/tags');
         setStatus('测试中: GET ' + url);
         testButton.disabled = true;
         testButton.textContent = '测试中...';
@@ -191,7 +194,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 setStatus('失败: ' + res.status + ' ' + res.statusText + '\n响应: ' + text.slice(0, 300), '#d93025');
             } else {
                 setStatus('成功: ' + res.status + '\n前 300 字符:\n' + text.slice(0, 300), '#188038');
-                loadModels(base, modelSelect.value, true).catch(() => { });
+                loadModels(endpoint, modelSelect.value, true).catch(() => { });
             }
         } catch (err) {
             setStatus('请求错误: ' + (err.message || err), '#d93025');
@@ -199,9 +202,7 @@ document.addEventListener('DOMContentLoaded', () => {
             testButton.disabled = false;
             testButton.textContent = '测试连接';
         }
-    });
-
-    const runTestTranslation = async (text, overrides = {}) => {
+    }); const runTestTranslation = async (text, overrides = {}) => {
         return new Promise((resolve, reject) => {
             const port = chrome.runtime.connect({ name: 'translate' });
             let cumulative = '';
@@ -244,11 +245,10 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const payload = { text };
                 if (overrides.model) payload.model = overrides.model;
-                if (overrides.apiBaseUrl) payload.apiBaseUrl = overrides.apiBaseUrl;
+                if (overrides.apiEndpoint) payload.apiEndpoint = overrides.apiEndpoint;
                 if (overrides.sourceLang) payload.sourceLang = overrides.sourceLang;
                 if (overrides.targetLang) payload.targetLang = overrides.targetLang;
                 if (overrides.apiKey) payload.apiKey = overrides.apiKey;
-                if (overrides.apiGeneratePath) payload.apiGeneratePath = overrides.apiGeneratePath;
                 if (overrides.requestTemplate) payload.requestTemplate = overrides.requestTemplate;
                 port.postMessage(payload);
             } catch (err) {

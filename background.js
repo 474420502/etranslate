@@ -4,7 +4,7 @@ const DEFAULT_SETTINGS = {
     model: 'llama3:latest',
     sourceLang: 'zh',
     targetLang: 'en',
-    apiBaseUrl: 'http://localhost:11434' // 直接请求 Ollama
+    apiEndpoint: 'http://localhost:11434' // 直接请求 Ollama
 };
 
 function sanitizeBaseUrl(url) {
@@ -18,6 +18,59 @@ function sanitizeBaseUrl(url) {
     } catch (e) {
         console.warn('提供的 apiBaseUrl 无效，使用默认值。');
         return DEFAULT_SETTINGS.apiBaseUrl;
+    }
+}
+
+/**
+ * 根据用户设置和请求类型，解析出最终的 fetch URL。
+ * @param {object} settings - 从 storage 加载的设置对象。
+ * @param {string} settings.apiEndpoint - 用户输入的 URL。
+ * @param {string} settings.serviceType - 'ollama' 或 'openai'。
+ * @returns {string} - 一个完整的、可用于 fetch 的 URL。
+ */
+function resolveFetchUrl(settings) {
+    const { apiEndpoint, serviceType } = settings;
+    let endpoint = (apiEndpoint || '').trim();
+
+    if (!endpoint) {
+        // 如果用户没填，根据服务类型提供默认值
+        endpoint = serviceType === 'ollama' ? 'http://localhost:11434' : 'https://api.openai.com/v1/chat/completions';
+    }
+
+    try {
+        // 尝试将输入视为一个完整的 URL
+        const url = new URL(endpoint);
+
+        // 如果 URL 只有域名和端口 (http://localhost:11434)，则路径会是 "/"
+        // 这种情况下，我们需要根据服务类型追加默认路径
+        if (url.pathname === '/' || url.pathname === '') {
+            if (serviceType === 'ollama') {
+                url.pathname = '/api/generate';
+            } else if (serviceType === 'openai') {
+                // 对于 OpenAI 兼容服务，通常基础 URL 已经包含了 /v1
+                // 如果用户只提供了域名，我们假定需要 /v1/chat/completions
+                url.pathname = '/v1/chat/completions';
+            }
+        }
+
+        // 如果用户提供了像 https://api.openai.com/v1 这样的路径，也追加
+        if (serviceType === 'openai' && url.pathname === '/v1') {
+            url.pathname = '/v1/chat/completions';
+        }
+
+        return url.toString();
+
+    } catch (e) {
+        // 如果 new URL() 失败，说明用户可能输入了一个不带协议的地址，如 localhost:11434
+        // 我们需要为其添加 http://
+        if (!/^https?:\/\//i.test(endpoint)) {
+            // 递归调用，这次有了协议，应该能成功
+            return resolveFetchUrl({ ...settings, apiEndpoint: 'http://' + endpoint });
+        }
+        // 如果添加了协议还失败，说明 URL 确实无效
+        console.error(`无效的 API 端点: ${endpoint}`);
+        // 返回一个必定会失败的 URL，让错误在 fetch 阶段被捕获并显示给用户
+        return 'invalid-url';
     }
 }
 
@@ -51,13 +104,14 @@ function buildPrompt(text, targetLang, sourceLang) {
 
 function loadSettings() {
     return new Promise((resolve) => {
-        chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS).concat(['apiKey']), (result) => {
+        chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS).concat(['apiKey', 'requestTemplate']), (result) => {
             resolve({
                 model: result.model || DEFAULT_SETTINGS.model,
                 sourceLang: result.sourceLang || DEFAULT_SETTINGS.sourceLang,
                 targetLang: result.targetLang || DEFAULT_SETTINGS.targetLang,
-                apiBaseUrl: sanitizeBaseUrl(result.apiBaseUrl || DEFAULT_SETTINGS.apiBaseUrl),
-                apiKey: result.apiKey || ''
+                apiEndpoint: result.apiEndpoint || DEFAULT_SETTINGS.apiEndpoint,
+                apiKey: result.apiKey || '',
+                requestTemplate: result.requestTemplate || ''
             });
         });
     });
@@ -74,11 +128,83 @@ function safePostMessage(port, payload, isDisconnected) {
     }
 }
 
+// Stream processor that detects <think>...</think> blocks across chunk boundaries.
+// It accumulates visible text (visibleCumulative) and think content (thinkBuffer).
+// When visible content is produced it posts partial updates via safePostMessage.
+function createStreamState() {
+    return {
+        streamBuffer: '',
+        isThink: false,
+        thinkBuffer: '',
+        visibleCumulative: ''
+    };
+}
+
+function processStreamChunk(port, state, chunk, isDisconnected) {
+    // Append incoming chunk to the buffer
+    state.streamBuffer += chunk;
+    const maxTagLen = 8; // length of '</think>'
+
+    while (true) {
+        if (state.isThink) {
+            const endIdx = state.streamBuffer.indexOf('</think>');
+            if (endIdx === -1) {
+                // No end tag yet; move everything except a small tail (to preserve partial tags) into thinkBuffer
+                const keep = Math.min(state.streamBuffer.length, maxTagLen - 1);
+                const take = state.streamBuffer.length - keep;
+                if (take > 0) {
+                    state.thinkBuffer += state.streamBuffer.slice(0, take);
+                    state.streamBuffer = state.streamBuffer.slice(take);
+                }
+                break;
+            }
+
+            // Found end tag: capture up to it, remove tag, and switch mode
+            state.thinkBuffer += state.streamBuffer.slice(0, endIdx);
+            state.streamBuffer = state.streamBuffer.slice(endIdx + '</think>'.length);
+            state.isThink = false;
+            // continue loop to process any visible content after the tag
+            continue;
+        } else {
+            const startIdx = state.streamBuffer.indexOf('<think>');
+            if (startIdx === -1) {
+                // No start tag: flush visible content except a small tail to preserve partial tags
+                const keep = Math.min(state.streamBuffer.length, maxTagLen - 1);
+                const take = state.streamBuffer.length - keep;
+                if (take > 0) {
+                    const visible = state.streamBuffer.slice(0, take);
+                    state.visibleCumulative += visible;
+                    const delivered = safePostMessage(port, { partial: visible, cumulative: state.visibleCumulative }, isDisconnected);
+                    if (!delivered) return false;
+                    state.streamBuffer = state.streamBuffer.slice(take);
+                }
+                break;
+            }
+
+            // Found start tag: flush preceding visible text, enter think mode and remove the tag
+            if (startIdx > 0) {
+                const visible = state.streamBuffer.slice(0, startIdx);
+                state.visibleCumulative += visible;
+                const delivered = safePostMessage(port, { partial: visible, cumulative: state.visibleCumulative }, isDisconnected);
+                if (!delivered) return false;
+            }
+            state.streamBuffer = state.streamBuffer.slice(startIdx + '<think>'.length);
+            state.isThink = true;
+            // continue loop to either capture think content or immediately find an end tag
+            continue;
+        }
+    }
+
+    return true;
+}
+
 async function handleStreamResponse(response, port, isDisconnected) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let cumulativeText = '';
+    // use think-aware processing state
+    const state = createStreamState();
 
     const flushLine = (line) => {
         const trimmed = line.trim();
@@ -91,16 +217,20 @@ async function handleStreamResponse(response, port, isDisconnected) {
             }
 
             if (typeof payload.response === 'string' && payload.response.length > 0) {
-                cumulativeText += payload.response;
-                const delivered = safePostMessage(port, { partial: payload.response, cumulative: cumulativeText }, isDisconnected);
-                if (!delivered) {
-                    return true;
-                }
+                // process chunk to separate <think> blocks
+                const ok = processStreamChunk(port, state, payload.response, isDisconnected);
+                if (!ok) return true; // aborted
             }
 
             if (payload.done) {
-                const finalText = cumulativeText;
-                safePostMessage(port, { done: true, final: finalText }, isDisconnected);
+                // flush any remaining buffered visible text
+                if (state.streamBuffer) {
+                    state.visibleCumulative += state.streamBuffer;
+                    state.streamBuffer = '';
+                }
+                const finalText = state.visibleCumulative;
+                const thinkText = state.thinkBuffer || '';
+                safePostMessage(port, { done: true, final: finalText, think: thinkText }, isDisconnected);
                 return true; // signal completion
             }
         } catch (err) {
@@ -131,7 +261,122 @@ async function handleStreamResponse(response, port, isDisconnected) {
         const finished = flushLine(buffer);
         if (finished) return;
     }
-    safePostMessage(port, { done: true, final: cumulativeText }, isDisconnected);
+    // flush any leftover in state
+    if (state.streamBuffer) {
+        state.visibleCumulative += state.streamBuffer;
+        state.streamBuffer = '';
+    }
+    safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
+}
+
+// 添加一个新的函数来处理不同格式的流响应
+async function handleStreamResponseByFormat(response, port, isDisconnected, isOpenAI) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let cumulativeText = '';
+    const state = createStreamState();
+
+    while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+
+        let newlineIndex;
+        while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, newlineIndex).trim();
+            buffer = buffer.slice(newlineIndex + 1);
+            if (!line) continue;
+
+            if (isOpenAI && line.startsWith('data:')) {
+                // Handle OpenAI SSE format
+                const payloadText = line.replace(/^data:\s*/, '');
+                if (payloadText === '[DONE]') {
+                    if (state.streamBuffer) {
+                        state.visibleCumulative += state.streamBuffer;
+                        state.streamBuffer = '';
+                    }
+                    safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
+                    return;
+                }
+                try {
+                    const payload = JSON.parse(payloadText);
+                    const choices = payload.choices || [];
+                    for (const ch of choices) {
+                        const delta = ch.delta || {};
+                        if (delta.content) {
+                            // process content through think-aware processor
+                            const ok = processStreamChunk(port, state, delta.content, isDisconnected);
+                            if (!ok) return;
+                        }
+                    }
+                } catch (err) {
+                    console.warn('无法解析 SSE data JSON:', payloadText.slice(0, 200), err);
+                }
+            } else if (!isOpenAI) {
+                // Handle Ollama format (NDJSON)
+                try {
+                    const payload = JSON.parse(line);
+                    if (payload.error) {
+                        throw new Error(payload.error);
+                    }
+                    if (typeof payload.response === 'string' && payload.response.length > 0) {
+                        const ok = processStreamChunk(port, state, payload.response, isDisconnected);
+                        if (!ok) return;
+                    }
+                    if (payload.done) {
+                        if (state.streamBuffer) {
+                            state.visibleCumulative += state.streamBuffer;
+                            state.streamBuffer = '';
+                        }
+                        safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
+                        return;
+                    }
+                } catch (err) {
+                    // Ignore non-JSON lines
+                    console.warn('无法解析流式行:', line, err);
+                }
+            }
+        }
+    }
+
+    // Handle leftover buffer
+    // Handle leftover buffer
+    if (buffer.trim()) {
+        const text = buffer.trim();
+        if (isOpenAI && text === '[DONE]') {
+            if (state.streamBuffer) {
+                state.visibleCumulative += state.streamBuffer;
+                state.streamBuffer = '';
+            }
+            safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
+            return;
+        }
+        try {
+            const payload = JSON.parse(text);
+            if (!isOpenAI && payload.response) {
+                processStreamChunk(port, state, payload.response, isDisconnected);
+            }
+            if (!isOpenAI && payload.done) {
+                if (state.streamBuffer) {
+                    state.visibleCumulative += state.streamBuffer;
+                    state.streamBuffer = '';
+                }
+                safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
+                return;
+            }
+        } catch (err) {
+            // Ignore non-JSON leftovers
+        }
+    }
+
+    if (state.streamBuffer) {
+        state.visibleCumulative += state.streamBuffer;
+        state.streamBuffer = '';
+    }
+
+    safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
 }
 
 chrome.runtime.onConnect.addListener((port) => {
@@ -167,8 +412,8 @@ chrome.runtime.onConnect.addListener((port) => {
         // read serviceType if present (default to 'ollama')
         const serviceType = (msg.serviceType || settings.serviceType || 'ollama').toLowerCase();
         // allow overrides from the sender (popup) without forcing a save
-        if (msg.apiBaseUrl) {
-            settings.apiBaseUrl = sanitizeBaseUrl(msg.apiBaseUrl);
+        if (msg.apiEndpoint) {
+            settings.apiEndpoint = msg.apiEndpoint;
         }
         if (msg.model) {
             settings.model = msg.model;
@@ -181,14 +426,16 @@ chrome.runtime.onConnect.addListener((port) => {
         const requestTarget = msg.targetLang || settings.targetLang;
         const requestSource = msg.sourceLang || settings.sourceLang;
         const prompt = buildPrompt(msg.text, requestTarget, requestSource);
-        const apiUrl = `${settings.apiBaseUrl}/api/generate`;
 
-        if (!/^https?:\/\//i.test(settings.apiBaseUrl)) {
-            safePostMessage(port, { error: 'API 地址无效: ' + settings.apiBaseUrl }, () => disconnected);
+        // 使用新的解析函数
+        const apiUrl = resolveFetchUrl({ ...settings, serviceType });
+
+        if (apiUrl === 'invalid-url') {
+            safePostMessage(port, { error: 'API 端点地址无效: ' + settings.apiEndpoint }, () => disconnected);
             return;
         }
 
-        console.log('[etranslate] 开始流式翻译', { model: settings.model, apiUrl, timestamp: Date.now(), promptSample: prompt.slice(0, 60) });
+        console.log('[etranslate] 请求到最终 URL: ${apiUrl}');
 
         try {
             if (abortController) {
@@ -200,27 +447,14 @@ chrome.runtime.onConnect.addListener((port) => {
             let firstChunkTime = null;
             let watchdogTimer = null;
 
-            // determine fetch URL: allow full path override via apiGeneratePath
-            let fetchUrl = apiUrl; // default = settings.apiBaseUrl + '/api/generate'
-            if (msg.apiGeneratePath) {
-                // per-request override
-                const p = msg.apiGeneratePath.trim();
-                if (/^https?:\/\//i.test(p)) fetchUrl = p;
-                else fetchUrl = settings.apiBaseUrl.replace(/\/$/, '') + '/' + p.replace(/^\//, '');
-            } else if (settings.apiGeneratePath) {
-                const p = settings.apiGeneratePath.trim();
-                if (p) {
-                    if (/^https?:\/\//i.test(p)) fetchUrl = p;
-                    else fetchUrl = settings.apiBaseUrl.replace(/\/$/, '') + '/' + p.replace(/^\//, '');
-                }
-            }
+            // fetchUrl is now apiUrl
 
             // build request body using requestTemplate if provided
             const template = (msg.requestTemplate || settings.requestTemplate || '').trim();
             const headers = { 'Content-Type': 'application/json' };
 
             // determine if we should treat this as OpenAI-style (make available to streaming parser)
-            const isOpenAI = serviceType === 'openai' || /openai|api\.openai\.com/i.test(fetchUrl) || /\/v1\/chat\/completions/.test(fetchUrl);
+            const isOpenAI = serviceType === 'openai' || /openai|api\.openai\.com/i.test(apiUrl) || /\/v1\/chat\/completions/.test(apiUrl);
 
             // helper to JSON-escape a value for safe insertion into templates
             const jsonSafe = (v) => {
@@ -250,7 +484,7 @@ chrome.runtime.onConnect.addListener((port) => {
                 }
             }
 
-            const response = await fetch(fetchUrl, {
+            const response = await fetch(apiUrl, {
                 method: 'POST',
                 headers,
                 body,
@@ -283,117 +517,9 @@ chrome.runtime.onConnect.addListener((port) => {
             }
 
             // At this point response.body exists and is a ReadableStream; read it directly
-            const reader = response.body.getReader();
-            const decoder = new TextDecoder('utf-8');
-            let buffer = '';
-            let cumulative = '';
+            // Use the format-specific stream handler
+            await handleStreamResponseByFormat(response, port, () => disconnected, isOpenAI);
 
-            const onFirstChunk = () => {
-                if (!firstChunkTime) {
-                    firstChunkTime = Date.now();
-                    console.log('[etranslate] 收到第一个流片段, 延迟(ms)=', firstChunkTime - startTime);
-                    if (watchdogTimer) {
-                        clearTimeout(watchdogTimer);
-                        watchdogTimer = null;
-                    }
-                }
-            };
-
-            // set watchdog for first chunk
-            watchdogTimer = setTimeout(() => {
-                if (!firstChunkTime) {
-                    console.warn('[etranslate] 超时未收到流数据 (8s)');
-                    safePostMessage(port, { error: '翻译超时: 8 秒内未收到任何输出 (请检查模型是否已加载或端口是否正确)' }, () => disconnected);
-                    try { abortController.abort(); } catch (e) { }
-                }
-            }, 8000);
-
-            while (true) {
-                const { value, done } = await reader.read();
-                if (done) break;
-                onFirstChunk();
-                buffer += decoder.decode(value, { stream: true });
-
-                let newlineIndex;
-                while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
-                    const line = buffer.slice(0, newlineIndex).trim();
-                    buffer = buffer.slice(newlineIndex + 1);
-                    if (!line) continue;
-
-                    if (isOpenAI && line.startsWith('data:')) {
-                        const payloadText = line.replace(/^data:\s*/, '');
-                        if (payloadText === '[DONE]') {
-                            safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
-                            if (watchdogTimer) clearTimeout(watchdogTimer);
-                            return;
-                        }
-                        try {
-                            const payload = JSON.parse(payloadText);
-                            const choices = payload.choices || [];
-                            for (const ch of choices) {
-                                const delta = ch.delta || {};
-                                if (delta.content) {
-                                    cumulative += delta.content;
-                                    const delivered = safePostMessage(port, { partial: delta.content, cumulative }, () => disconnected);
-                                    if (!delivered) {
-                                        if (watchdogTimer) clearTimeout(watchdogTimer);
-                                        return;
-                                    }
-                                }
-                            }
-                        } catch (err) {
-                            console.warn('无法解析 SSE data JSON:', payloadText.slice(0, 200), err);
-                        }
-                    } else {
-                        // try parse as NDJSON JSON line
-                        try {
-                            const payload = JSON.parse(line);
-                            if (payload.error) {
-                                throw new Error(payload.error);
-                            }
-                            if (typeof payload.response === 'string' && payload.response.length > 0) {
-                                cumulative += payload.response;
-                                const delivered = safePostMessage(port, { partial: payload.response, cumulative }, () => disconnected);
-                                if (!delivered) {
-                                    if (watchdogTimer) clearTimeout(watchdogTimer);
-                                    return;
-                                }
-                            }
-                            if (payload.done) {
-                                safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
-                                if (watchdogTimer) clearTimeout(watchdogTimer);
-                                return;
-                            }
-                        } catch (err) {
-                            // not JSON, ignore
-                        }
-                    }
-                }
-            }
-
-            // handle leftover buffer
-            if (buffer.trim()) {
-                const text = buffer.trim();
-                if (isOpenAI && text === '[DONE]') {
-                    safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
-                    if (watchdogTimer) clearTimeout(watchdogTimer);
-                    return;
-                }
-                try {
-                    const payload = JSON.parse(text);
-                    if (payload.response) cumulative += payload.response;
-                    if (payload.done) {
-                        safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
-                        if (watchdogTimer) clearTimeout(watchdogTimer);
-                        return;
-                    }
-                } catch (err) {
-                    // ignore
-                }
-            }
-
-            if (watchdogTimer) clearTimeout(watchdogTimer);
-            safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
         } catch (err) {
             if (err && err.name === 'AbortError') {
                 console.log('翻译请求已取消');
