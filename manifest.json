@@ -1,0 +1,41 @@
+{
+    "manifest_version": 3,
+    "name": "划词翻译",
+    "version": "1.0",
+    "description": "划词翻译 Chrome 插件，支持本地 Ollama 调用",
+    "permissions": [
+        "activeTab",
+        "storage",
+        "declarativeNetRequestWithHostAccess"
+    ],
+    "host_permissions": [
+        "http://localhost/*",
+        "http://127.0.0.1/*"
+    ],
+    "background": {
+        "service_worker": "background.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "<all_urls>"
+            ],
+            "js": [
+                "content.js"
+            ]
+        }
+    ],
+    "action": {
+        "default_popup": "popup.html",
+        "default_title": "划词翻译设置"
+    },
+    "declarative_net_request": {
+        "rule_resources": [
+            {
+                "id": "remove-origin",
+                "enabled": true,
+                "path": "rules.json"
+            }
+        ]
+    }
+}

@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>划词翻译设置</title>
+  <style>
+    body {
+      width: 200px;
+      padding: 10px;
+      font-family: Arial, sans-serif;
+    }
+    select {
+      width: 100%;
+      margin: 5px 0;
+      padding: 5px;
+    }
+    button {
+      width: 100%;
+      padding: 8px;
+      background: #4285f4;
+      color: white;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #3367d6;
+    }
+  </style>
+</head>
+<body>
+  <h3>翻译设置</h3>
+  <label>模型选择:</label>
+  <select id="model">
+    <option value="">加载模型中...</option>
+  </select>
+
+  <label>源语言:</label>
+  <select id="sourceLang">
+    <option value="auto">自动检测</option>
+    <option value="zh">中文（简体）</option>
+    <option value="zh-TW">中文（繁體）</option>
+    <option value="en">English</option>
+    <option value="ja">日本語</option>
+    <option value="ko">한국어</option>
+    <option value="es">Español</option>
+    <option value="fr">Français</option>
+    <option value="de">Deutsch</option>
+    <option value="ru">Русский</option>
+    <option value="pt">Português</option>
+    <option value="it">Italiano</option>
+    <option value="ar">العربية</option>
+    <option value="hi">हिन्दी</option>
+    <option value="nl">Nederlands</option>
+    <option value="tr">Türkçe</option>
+    <option value="vi">Tiếng Việt</option>
+    <option value="id">Bahasa Indonesia</option>
+    <option value="th">ไทย</option>
+    <option value="sv">Svenska</option>
+    <option value="pl">Polski</option>
+    <option value="uk">Українська</option>
+    <option value="el">Ελληνικά</option>
+    <option value="he">עברית</option>
+    <option value="cs">Čeština</option>
+    <option value="hu">Magyar</option>
+    <option value="ro">Română</option>
+    <option value="ms">Bahasa Melayu</option>
+    <option value="bn">বাংলা</option>
+  </select>
+
+  <label>目标语言:</label>
+  <select id="targetLang">
+    <option value="en">English</option>
+    <option value="zh">中文（简体）</option>
+    <option value="zh-TW">中文（繁體）</option>
+    <option value="es">Español</option>
+    <option value="fr">Français</option>
+    <option value="de">Deutsch</option>
+    <option value="ja">日本語</option>
+    <option value="ko">한국어</option>
+    <option value="ru">Русский</option>
+    <option value="pt">Português</option>
+    <option value="it">Italiano</option>
+    <option value="ar">العربية</option>
+    <option value="hi">हिन्दी</option>
+    <option value="nl">Nederlands</option>
+    <option value="tr">Türkçe</option>
+    <option value="vi">Tiếng Việt</option>
+    <option value="id">Bahasa Indonesia</option>
+    <option value="th">ไทย</option>
+    <option value="sv">Svenska</option>
+    <option value="pl">Polski</option>
+    <option value="uk">Українська</option>
+    <option value="el">Ελληνικά</option>
+    <option value="he">עברית</option>
+    <option value="cs">Čeština</option>
+    <option value="hu">Magyar</option>
+    <option value="ro">Română</option>
+    <option value="ms">Bahasa Melayu</option>
+    <option value="bn">বাংলা</option>
+  </select>
+
+  <label>API 地址:</label>
+  <input id="apiBaseUrl" type="text" placeholder="http://localhost:11434" style="width: 100%; padding: 5px; box-sizing: border-box;" />
+
+  <button id="save">保存设置</button>
+  <button id="test" style="margin-top:6px;background:#34a853;">测试连接</button>
+  <div id="status" style="margin-top:8px;font-size:12px;color:#555;white-space:pre-wrap;line-height:1.4;"></div>
+
+  <hr style="margin:12px 0;border:none;border-top:1px solid #ddd;" />
+  <label for="testPrompt">测试文本:</label>
+  <textarea id="testPrompt" rows="4" style="width:100%;box-sizing:border-box;padding:6px;resize:vertical;" placeholder="输入要测试翻译的文本"></textarea>
+  <button id="testTranslate" style="margin-top:6px;background:#fbbc04;color:#000;">执行测试翻译</button>
+  <pre id="testResult" style="margin-top:8px;background:#f5f5f5;padding:8px;border-radius:4px;max-height:160px;overflow:auto;white-space:pre-wrap;"></pre>
+
+  <script src="popup.js"></script>
+</body>
+</html>

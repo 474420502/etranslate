@@ -1,0 +1,43 @@
+_metadata
+
+# Node/NPM
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build / distribution
+dist/
+build/
+out/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editors/IDE
+.vscode/
+.idea/
+
+# Environment / secrets
+.env
+.env.*
+secrets.json
+credentials.json
+
+# Keys and certificates
+*.pem
+*.key
+*.p12
+*.crt
+
+# Browser extension packing / keys
+extension_key.pem
+
+# Misc
+*.zip
+
+
