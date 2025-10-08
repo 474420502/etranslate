@@ -1,48 +1,75 @@
 // fixed.js - 不会频繁变动的通用函数与常量
 
-export const DEFAULT_SETTINGS = {
-    model: 'llama3:latest',
-    sourceLang: 'zh',
-    targetLang: 'en',
-    apiEndpoint: 'http://localhost:11434', // 直接请求 Ollama
+export const DEFAULT_COMMON_SETTINGS = {
     serviceType: 'ollama',
+    sourceLang: 'zh',
+    targetLang: 'en'
+};
+
+export const DEFAULT_OLLAMA_SETTINGS = {
+    model: 'llama3:latest',
+    apiEndpoint: 'http://localhost:11434',
+    requestTemplate: '',
     extraHeaders: ''
+};
+
+export const DEFAULT_OPENAI_SETTINGS = {
+    model: 'gpt-4o-mini',
+    apiEndpoint: 'https://api.openai.com/v1/chat/completions',
+    apiKey: '',
+    requestTemplate: '',
+    extraHeaders: ''
+};
+
+export const DEFAULT_SETTINGS = {
+    model: DEFAULT_OLLAMA_SETTINGS.model,
+    sourceLang: DEFAULT_COMMON_SETTINGS.sourceLang,
+    targetLang: DEFAULT_COMMON_SETTINGS.targetLang,
+    apiEndpoint: DEFAULT_OLLAMA_SETTINGS.apiEndpoint,
+    serviceType: DEFAULT_COMMON_SETTINGS.serviceType,
+    extraHeaders: DEFAULT_OLLAMA_SETTINGS.extraHeaders,
+    apiKey: DEFAULT_OPENAI_SETTINGS.apiKey,
+    requestTemplate: DEFAULT_OPENAI_SETTINGS.requestTemplate
 };
 
 export function sanitizeBaseUrl(url) {
     try {
         const trimmed = (url || '').trim();
-        if (!trimmed) return DEFAULT_SETTINGS.apiEndpoint;
+        if (!trimmed) return DEFAULT_OLLAMA_SETTINGS.apiEndpoint;
         const normalized = trimmed.replace(/\/$/, '');
         // 验证是否有效 URL
         new URL(normalized);
         return normalized;
     } catch (e) {
         console.warn('提供的 apiBaseUrl 无效，使用默认值。');
-        return DEFAULT_SETTINGS.apiEndpoint;
+        return DEFAULT_OLLAMA_SETTINGS.apiEndpoint;
     }
 }
 
 export function resolveFetchUrl(settings) {
     const { apiEndpoint, serviceType } = settings;
+    const normalizedType = (serviceType && typeof serviceType === 'string' && serviceType.toLowerCase() === 'openapi')
+        ? 'openai'
+        : (serviceType && typeof serviceType === 'string' && serviceType.toLowerCase() === 'openai' ? 'openai' : 'ollama');
+
     let endpoint = (apiEndpoint || '').trim();
 
     if (!endpoint) {
-        endpoint = serviceType === 'ollama' ? 'http://localhost:11434' : 'https://api.openai.com/v1/chat/completions';
+        endpoint = normalizedType === 'ollama' ? DEFAULT_OLLAMA_SETTINGS.apiEndpoint : DEFAULT_OPENAI_SETTINGS.apiEndpoint;
     }
 
     try {
         const url = new URL(endpoint);
 
         if (url.pathname === '/' || url.pathname === '') {
-            if (serviceType === 'ollama') {
+            if (normalizedType === 'ollama') {
                 url.pathname = '/api/generate';
-            } else if (serviceType === 'openai') {
+            } else if (normalizedType === 'openai') {
                 url.pathname = '/v1/chat/completions';
             }
         }
 
-        if (serviceType === 'openai' && url.pathname === '/v1') {
+        if (normalizedType === 'openai' && url.pathname === '/v1') {
             url.pathname = '/v1/chat/completions';
         }
 
@@ -90,16 +117,79 @@ ${text}`;
 
 export function loadSettings() {
     return new Promise((resolve) => {
-        chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS).concat(['apiKey', 'requestTemplate']), (result) => {
+        const keys = [
+            'serviceType',
+            'sourceLang',
+            'targetLang',
+            'ollamaSettings',
+            'openaiSettings',
+            'model',
+            'apiEndpoint',
+            'apiKey',
+            'requestTemplate',
+            'extraHeaders'
+        ];
+
+        chrome.storage.sync.get(keys, (result) => {
+            const rawType = typeof result.serviceType === 'string' ? result.serviceType.toLowerCase() : DEFAULT_COMMON_SETTINGS.serviceType;
+            const serviceType = (rawType === 'openai' || rawType === 'openapi') ? 'openai' : 'ollama';
+
+            const storedOllama = (result.ollamaSettings && typeof result.ollamaSettings === 'object') ? result.ollamaSettings : {};
+            const storedOpenai = (result.openaiSettings && typeof result.openaiSettings === 'object') ? result.openaiSettings : {};
+
+            const ollamaSettings = Object.assign({}, DEFAULT_OLLAMA_SETTINGS, storedOllama);
+            const openaiSettings = Object.assign({}, DEFAULT_OPENAI_SETTINGS, storedOpenai);
+
+            if (result.model) {
+                if (serviceType === 'openai') {
+                    openaiSettings.model = result.model;
+                } else {
+                    ollamaSettings.model = result.model;
+                }
+            }
+
+            if (result.apiEndpoint) {
+                if (serviceType === 'openai') {
+                    openaiSettings.apiEndpoint = result.apiEndpoint;
+                } else {
+                    ollamaSettings.apiEndpoint = result.apiEndpoint;
+                }
+            }
+
+            if (result.apiKey) {
+                openaiSettings.apiKey = result.apiKey;
+            }
+
+            if (result.requestTemplate) {
+                if (serviceType === 'openai') {
+                    openaiSettings.requestTemplate = result.requestTemplate;
+                } else {
+                    ollamaSettings.requestTemplate = result.requestTemplate;
+                }
+            }
+
+            if (result.extraHeaders) {
+                if (!openaiSettings.extraHeaders) {
+                    openaiSettings.extraHeaders = result.extraHeaders;
+                }
+                if (serviceType === 'ollama' && !ollamaSettings.extraHeaders) {
+                    ollamaSettings.extraHeaders = result.extraHeaders;
+                }
+            }
+
+            const activeSettings = serviceType === 'openai' ? openaiSettings : ollamaSettings;
+
             resolve({
-                model: result.model || DEFAULT_SETTINGS.model,
-                sourceLang: result.sourceLang || DEFAULT_SETTINGS.sourceLang,
-                targetLang: result.targetLang || DEFAULT_SETTINGS.targetLang,
-                apiEndpoint: result.apiEndpoint || DEFAULT_SETTINGS.apiEndpoint,
-                serviceType: result.serviceType || DEFAULT_SETTINGS.serviceType,
-                apiKey: result.apiKey || '',
-                requestTemplate: result.requestTemplate || '',
-                extraHeaders: result.extraHeaders || DEFAULT_SETTINGS.extraHeaders || ''
+                serviceType,
+                sourceLang: result.sourceLang || DEFAULT_COMMON_SETTINGS.sourceLang,
+                targetLang: result.targetLang || DEFAULT_COMMON_SETTINGS.targetLang,
+                model: activeSettings.model || DEFAULT_OLLAMA_SETTINGS.model,
+                apiEndpoint: activeSettings.apiEndpoint || (serviceType === 'openai' ? DEFAULT_OPENAI_SETTINGS.apiEndpoint : DEFAULT_OLLAMA_SETTINGS.apiEndpoint),
+                apiKey: activeSettings.apiKey || '',
+                requestTemplate: activeSettings.requestTemplate || '',
+                extraHeaders: activeSettings.extraHeaders || '',
+                ollamaSettings,
+                openaiSettings
             });
         });
     });

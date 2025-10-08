@@ -20,16 +20,44 @@ document.addEventListener('DOMContentLoaded', () => {
     const testResultPre = document.getElementById('testResult');
 
     const DEFAULT_BASE = 'http://localhost:11434';
+    const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
     const FALLBACK_MODELS = ['llama3:latest', 'gpt-oss:latest', 'qwen3-coder-30b:latest'];
+
+    const DEFAULT_SERVICE_TYPE = 'ollama';
+    const DEFAULT_SOURCE_LANG = 'zh';
+    const DEFAULT_TARGET_LANG = 'en';
+
+    const createDefaultOllamaSettings = () => ({
+        model: FALLBACK_MODELS[0],
+        apiEndpoint: DEFAULT_BASE,
+        requestTemplate: '',
+        extraHeaders: ''
+    });
+
+    const createDefaultOpenAISettings = () => ({
+        model: 'gpt-4o-mini',
+        apiEndpoint: DEFAULT_OPENAI_ENDPOINT,
+        apiKey: '',
+        requestTemplate: '',
+        extraHeaders: ''
+    });
+
+    let cachedState = {
+        serviceType: DEFAULT_SERVICE_TYPE,
+        sourceLang: DEFAULT_SOURCE_LANG,
+        targetLang: DEFAULT_TARGET_LANG,
+        ollama: createDefaultOllamaSettings(),
+        openai: createDefaultOpenAISettings()
+    };
 
     const setStatus = (text, color = '#555') => {
         statusDiv.textContent = text;
         statusDiv.style.color = color;
     };
 
-    const normalizeEndpoint = (value) => {
+    const normalizeEndpoint = (value, fallback = DEFAULT_BASE) => {
         const trimmed = (value || '').trim();
-        const endpoint = trimmed || DEFAULT_BASE;
+        const endpoint = trimmed || fallback;
         return endpoint;
     };
 
@@ -137,6 +165,97 @@ document.addEventListener('DOMContentLoaded', () => {
         populateModels(FALLBACK_MODELS, chosen);
     };
 
+    const ensureServiceType = (value) => {
+        const lowered = (value == null ? '' : String(value)).toLowerCase();
+        if (lowered === 'openai' || lowered === 'openapi') return 'openai';
+        return 'ollama';
+    };
+
+    const formatExtraHeadersForTextarea = (value) => {
+        if (!value) return '';
+        if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (!trimmed) return '';
+            try {
+                return JSON.stringify(JSON.parse(trimmed), null, 2);
+            } catch (err) {
+                return value;
+            }
+        }
+        if (typeof value === 'object') {
+            try {
+                return JSON.stringify(value, null, 2);
+            } catch (err) {
+                return String(value);
+            }
+        }
+        return String(value);
+    };
+
+    const captureCurrentServiceInputs = () => {
+        const currentType = ensureServiceType(cachedState.serviceType);
+        if (currentType === 'openai') {
+            const existing = cachedState.openai || createDefaultOpenAISettings();
+            cachedState.openai = Object.assign({}, existing, {
+                apiEndpoint: (apiEndpointInput.value || '').trim(),
+                model: (modelManualInput.value || '').trim(),
+                apiKey: apiKeyInput ? apiKeyInput.value : existing.apiKey,
+                requestTemplate: requestTemplateInput ? requestTemplateInput.value : existing.requestTemplate,
+                extraHeaders: extraHeadersInput ? extraHeadersInput.value : existing.extraHeaders
+            });
+        } else {
+            const existing = cachedState.ollama || createDefaultOllamaSettings();
+            cachedState.ollama = Object.assign({}, existing, {
+                apiEndpoint: (apiEndpointInput.value || '').trim(),
+                model: modelSelect.value || existing.model
+            });
+        }
+    };
+
+    const applyServiceSettings = (serviceType, options = {}) => {
+        const normalizedType = ensureServiceType(serviceType);
+        const { reloadModels = true } = options;
+
+        cachedState.serviceType = normalizedType;
+
+        serviceTypeSelect.value = normalizedType;
+        sourceLangSelect.value = cachedState.sourceLang || DEFAULT_SOURCE_LANG;
+        targetLangSelect.value = cachedState.targetLang || DEFAULT_TARGET_LANG;
+
+        const activeSettings = normalizedType === 'openai'
+            ? (cachedState.openai || createDefaultOpenAISettings())
+            : (cachedState.ollama || createDefaultOllamaSettings());
+
+        const fallbackEndpoint = normalizedType === 'openai' ? DEFAULT_OPENAI_ENDPOINT : DEFAULT_BASE;
+        const endpointValue = (activeSettings.apiEndpoint || '').trim() || fallbackEndpoint;
+        apiEndpointInput.value = endpointValue;
+
+        if (normalizedType === 'openai') {
+            openaiSettings.style.display = 'block';
+            modelSelect.style.display = 'none';
+            modelManualInput.style.display = 'block';
+            modelManualInput.value = activeSettings.model || '';
+            if (apiKeyInput) apiKeyInput.value = activeSettings.apiKey || '';
+            if (requestTemplateInput) requestTemplateInput.value = activeSettings.requestTemplate || '';
+            if (extraHeadersInput) {
+                extraHeadersInput.value = formatExtraHeadersForTextarea(activeSettings.extraHeaders);
+            }
+        } else {
+            openaiSettings.style.display = 'none';
+            modelSelect.style.display = '';
+            modelManualInput.style.display = 'none';
+            const preferredModel = activeSettings.model || FALLBACK_MODELS[0];
+            if (modelSelect.options && modelSelect.options.length) {
+                modelSelect.value = preferredModel;
+            }
+            if (reloadModels) {
+                loadModels(endpointValue, preferredModel).catch((err) => {
+                    console.error('加载模型时出错:', err);
+                });
+            }
+        }
+    };
+
     if (openOptionsBtn) {
         openOptionsBtn.addEventListener('click', () => {
             try {
@@ -207,116 +326,199 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders'], (result) => {
-        if (result.sourceLang) {
-            sourceLangSelect.value = result.sourceLang;
-        }
-        if (result.targetLang) {
-            targetLangSelect.value = result.targetLang;
-        }
-        if (result.serviceType) serviceTypeSelect.value = result.serviceType;
+    chrome.storage.sync.get([
+        'serviceType',
+        'sourceLang',
+        'targetLang',
+        'ollamaSettings',
+        'openaiSettings',
+        'model',
+        'apiEndpoint',
+        'apiKey',
+        'requestTemplate',
+        'extraHeaders'
+    ], (result) => {
+        const rawType = typeof result.serviceType === 'string' ? result.serviceType.toLowerCase() : DEFAULT_SERVICE_TYPE;
+        const storedServiceType = ensureServiceType(rawType);
 
-        const initialEndpoint = result.apiEndpoint || DEFAULT_BASE;
-        apiEndpointInput.value = initialEndpoint;
-        if (result.apiKey) apiKeyInput.value = result.apiKey;
-        if (result.requestTemplate) requestTemplateInput.value = result.requestTemplate;
-        if (extraHeadersInput) {
-            if (result.extraHeaders) {
-                if (typeof result.extraHeaders === 'string') {
-                    extraHeadersInput.value = result.extraHeaders;
-                } else {
-                    try {
-                        extraHeadersInput.value = JSON.stringify(result.extraHeaders, null, 2);
-                    } catch (err) {
-                        extraHeadersInput.value = String(result.extraHeaders);
-                    }
-                }
+        cachedState.sourceLang = result.sourceLang || DEFAULT_SOURCE_LANG;
+        cachedState.targetLang = result.targetLang || DEFAULT_TARGET_LANG;
+
+        const storedOllama = (result.ollamaSettings && typeof result.ollamaSettings === 'object') ? result.ollamaSettings : {};
+        const storedOpenai = (result.openaiSettings && typeof result.openaiSettings === 'object') ? result.openaiSettings : {};
+
+        cachedState.ollama = Object.assign(createDefaultOllamaSettings(), storedOllama);
+        cachedState.openai = Object.assign(createDefaultOpenAISettings(), storedOpenai);
+
+        if (result.model) {
+            if (storedServiceType === 'openai') {
+                cachedState.openai.model = result.model;
             } else {
-                extraHeadersInput.value = '';
+                cachedState.ollama.model = result.model;
             }
         }
-        // show/hide OpenAI-specific fields
-        const isOpenAI = serviceTypeSelect.value === 'openai';
-        openaiSettings.style.display = isOpenAI ? 'block' : 'none';
-
-        // show model UI accordingly
-        if (!isOpenAI) {
-            modelSelect.style.display = '';
-            modelManualInput.style.display = 'none';
-        } else {
-            modelSelect.style.display = 'none';
-            modelManualInput.style.display = 'block';
-            if (result.model) modelManualInput.value = result.model;
+        if (result.apiEndpoint) {
+            if (storedServiceType === 'openai') {
+                cachedState.openai.apiEndpoint = result.apiEndpoint;
+            } else {
+                cachedState.ollama.apiEndpoint = result.apiEndpoint;
+            }
+        }
+        if (result.apiKey) {
+            cachedState.openai.apiKey = result.apiKey;
+        }
+        if (result.requestTemplate) {
+            if (storedServiceType === 'openai') {
+                cachedState.openai.requestTemplate = result.requestTemplate;
+            } else {
+                cachedState.ollama.requestTemplate = result.requestTemplate;
+            }
+        }
+        if (result.extraHeaders) {
+            if (!cachedState.openai.extraHeaders) {
+                cachedState.openai.extraHeaders = result.extraHeaders;
+            }
+            if (storedServiceType === 'ollama' && !cachedState.ollama.extraHeaders) {
+                cachedState.ollama.extraHeaders = result.extraHeaders;
+            }
         }
 
-        loadModels(initialEndpoint, result.model || modelSelect.value).catch((err) => {
-            console.error('初始化模型列表失败:', err);
-        });
+        cachedState.serviceType = storedServiceType;
+
+        // ensure dropdowns reflect stored values
+        serviceTypeSelect.value = storedServiceType;
+        sourceLangSelect.value = cachedState.sourceLang;
+        targetLangSelect.value = cachedState.targetLang;
+
+        if (storedServiceType !== 'ollama') {
+            const fallbackModel = cachedState.ollama.model || FALLBACK_MODELS[0];
+            fallbackPopulate(fallbackModel);
+        }
+
+        applyServiceSettings(storedServiceType, { reloadModels: storedServiceType === 'ollama' });
     });
 
     saveButton.addEventListener('click', () => {
-        const model = modelSelect.value || FALLBACK_MODELS[0];
-        const sourceLang = sourceLangSelect.value;
-        const targetLang = targetLangSelect.value;
-        const apiEndpoint = normalizeEndpoint(apiEndpointInput.value);
-        const apiKey = (apiKeyInput && apiKeyInput.value) ? apiKeyInput.value : '';
-        let extraHeaders = '';
-        if (extraHeadersInput && extraHeadersInput.value.trim()) {
-            const raw = extraHeadersInput.value.trim();
-            try {
-                const parsed = JSON.parse(raw);
-                extraHeaders = JSON.stringify(parsed);
-            } catch (err) {
-                setStatus('自定义 Headers JSON 解析失败: ' + err.message, '#d93025');
-                return;
+        const selectedType = ensureServiceType(serviceTypeSelect.value);
+        const sourceLang = sourceLangSelect.value || DEFAULT_SOURCE_LANG;
+        const targetLang = targetLangSelect.value || DEFAULT_TARGET_LANG;
+
+        cachedState.sourceLang = sourceLang;
+        cachedState.targetLang = targetLang;
+
+        let ollamaToSave = Object.assign({}, cachedState.ollama || createDefaultOllamaSettings());
+        let openaiToSave = Object.assign({}, cachedState.openai || createDefaultOpenAISettings());
+
+        if (selectedType === 'ollama') {
+            const endpoint = normalizeEndpoint(apiEndpointInput.value, DEFAULT_BASE);
+            const modelValue = modelSelect.value || ollamaToSave.model || FALLBACK_MODELS[0];
+            ollamaToSave = Object.assign({}, ollamaToSave, {
+                apiEndpoint: endpoint,
+                model: modelValue
+            });
+            cachedState.ollama = ollamaToSave;
+        } else {
+            const endpoint = normalizeEndpoint(apiEndpointInput.value, DEFAULT_OPENAI_ENDPOINT);
+            const modelValue = (modelManualInput.value || '').trim() || openaiToSave.model || '';
+            const apiKeyValue = apiKeyInput ? apiKeyInput.value : '';
+            const requestTemplateValue = requestTemplateInput ? requestTemplateInput.value : '';
+            let extraHeadersValue = '';
+            if (extraHeadersInput && extraHeadersInput.value.trim()) {
+                const raw = extraHeadersInput.value.trim();
+                try {
+                    const parsed = JSON.parse(raw);
+                    extraHeadersValue = JSON.stringify(parsed);
+                } catch (err) {
+                    setStatus('自定义 Headers JSON 解析失败: ' + err.message, '#d93025');
+                    return;
+                }
+            }
+
+            openaiToSave = Object.assign({}, openaiToSave, {
+                apiEndpoint: endpoint,
+                model: modelValue,
+                apiKey: apiKeyValue,
+                requestTemplate: requestTemplateValue,
+                extraHeaders: extraHeadersValue
+            });
+
+            cachedState.openai = openaiToSave;
+            if (extraHeadersInput) {
+                extraHeadersInput.value = formatExtraHeadersForTextarea(openaiToSave.extraHeaders);
             }
         }
 
-        const requestTemplate = requestTemplateInput.value || '';
-        const serviceType = serviceTypeSelect.value || 'ollama';
-        const modelToSave = serviceType === 'ollama' ? modelSelect.value : (modelManualInput.value || modelSelect.value);
+        cachedState.serviceType = selectedType;
 
-        chrome.storage.sync.set({
-            model: modelToSave,
-            serviceType,
+        const payload = {
+            serviceType: selectedType,
             sourceLang,
             targetLang,
-            apiEndpoint,
-            apiKey,
-            requestTemplate,
-            extraHeaders
-            // devMode has been removed
-        }, () => {
+            ollamaSettings: ollamaToSave,
+            openaiSettings: openaiToSave
+        };
+
+        chrome.storage.sync.set(payload, () => {
+            chrome.storage.sync.remove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders'], () => { });
             saveButton.textContent = '已保存';
             setTimeout(() => {
                 saveButton.textContent = '保存设置';
             }, 1000);
         });
 
-        loadModels(apiEndpoint, model, true).catch(() => { });
-    });
-
-    apiEndpointInput.addEventListener('change', () => {
-        loadModels(apiEndpointInput.value, modelSelect.value).catch(() => { });
-    });
-
-    serviceTypeSelect.addEventListener('change', () => {
-        const isOpenAI = serviceTypeSelect.value === 'openai';
-        openaiSettings.style.display = isOpenAI ? 'block' : 'none';
-
-        if (!isOpenAI) {
-            modelSelect.style.display = '';
-            modelManualInput.style.display = 'none';
-            // refresh models for Ollama
-            loadModels(apiEndpointInput.value, modelSelect.value).catch(() => { });
-        } else {
-            modelSelect.style.display = 'none';
-            modelManualInput.style.display = 'block';
+        if (selectedType === 'ollama') {
+            loadModels(ollamaToSave.apiEndpoint, ollamaToSave.model, true).catch(() => { });
         }
     });
 
+    apiEndpointInput.addEventListener('change', () => {
+        const currentType = ensureServiceType(serviceTypeSelect.value || cachedState.serviceType);
+        const trimmed = (apiEndpointInput.value || '').trim();
+
+        if (currentType === 'openai') {
+            cachedState.openai = Object.assign({}, cachedState.openai, { apiEndpoint: trimmed });
+        } else {
+            const endpoint = trimmed || DEFAULT_BASE;
+            cachedState.ollama = Object.assign({}, cachedState.ollama, { apiEndpoint: endpoint });
+            loadModels(endpoint, cachedState.ollama.model || modelSelect.value).catch(() => { });
+        }
+    });
+
+    modelSelect.addEventListener('change', () => {
+        if (ensureServiceType(serviceTypeSelect.value || cachedState.serviceType) === 'ollama') {
+            cachedState.ollama = Object.assign({}, cachedState.ollama, { model: modelSelect.value });
+        }
+    });
+
+    modelManualInput.addEventListener('input', () => {
+        if (ensureServiceType(serviceTypeSelect.value || cachedState.serviceType) === 'openai') {
+            cachedState.openai = Object.assign({}, cachedState.openai, { model: modelManualInput.value });
+        }
+    });
+
+    sourceLangSelect.addEventListener('change', () => {
+        cachedState.sourceLang = sourceLangSelect.value || DEFAULT_SOURCE_LANG;
+    });
+
+    targetLangSelect.addEventListener('change', () => {
+        cachedState.targetLang = targetLangSelect.value || DEFAULT_TARGET_LANG;
+    });
+
+    serviceTypeSelect.addEventListener('change', () => {
+        captureCurrentServiceInputs();
+        const newType = ensureServiceType(serviceTypeSelect.value);
+        cachedState.serviceType = newType;
+        applyServiceSettings(newType, { reloadModels: newType === 'ollama' });
+    });
+
     testButton.addEventListener('click', async () => {
-        const endpoint = normalizeEndpoint(apiEndpointInput.value);
+        const currentType = ensureServiceType(serviceTypeSelect.value || cachedState.serviceType);
+        if (currentType === 'openai') {
+            setStatus('OpenAI 模式暂不支持此测试，请使用测试翻译。', '#555');
+            return;
+        }
+
+        const endpoint = normalizeEndpoint(apiEndpointInput.value, DEFAULT_BASE);
         // For test, assume Ollama /api/tags
         const url = endpoint + (endpoint.includes('/api/tags') ? '' : '/api/tags');
         setStatus('测试中: GET ' + url);
@@ -338,7 +540,9 @@ document.addEventListener('DOMContentLoaded', () => {
             testButton.disabled = false;
             testButton.textContent = '测试连接';
         }
-    }); const runTestTranslation = async (text, overrides = {}) => {
+    });
+
+    const runTestTranslation = async (text, overrides = {}) => {
         return new Promise((resolve, reject) => {
             const port = chrome.runtime.connect({ name: 'translate' });
             let cumulative = '';
@@ -380,6 +584,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             try {
                 const payload = { text };
+                if (overrides.serviceType) payload.serviceType = overrides.serviceType;
                 if (overrides.model) payload.model = overrides.model;
                 if (overrides.apiEndpoint) payload.apiEndpoint = overrides.apiEndpoint;
                 if (overrides.sourceLang) payload.sourceLang = overrides.sourceLang;
@@ -404,23 +609,44 @@ document.addEventListener('DOMContentLoaded', () => {
         testResultPre.textContent = '测试翻译中...';
         testTranslateButton.disabled = true;
         try {
-            // include explicit source/target so test uses chosen languages
-            const apiKeyVal = apiKeyInput ? (apiKeyInput.value || '') : '';
-            let extraHeaders = '';
-            if (extraHeadersInput && extraHeadersInput.value.trim()) {
-                try {
-                    extraHeaders = JSON.stringify(JSON.parse(extraHeadersInput.value.trim()));
-                } catch (err) {
-                    testResultPre.textContent = '自定义 Headers JSON 解析失败: ' + err.message;
-                    return;
-                }
-            }
-            const result = await runTestTranslation(text, {
+            const currentType = ensureServiceType(serviceTypeSelect.value || cachedState.serviceType);
+            const endpointFallback = currentType === 'openai' ? DEFAULT_OPENAI_ENDPOINT : DEFAULT_BASE;
+            const endpoint = normalizeEndpoint(apiEndpointInput.value, endpointFallback);
+
+            const overrides = {
+                serviceType: currentType,
                 sourceLang: sourceLangSelect.value,
                 targetLang: targetLangSelect.value,
-                apiKey: apiKeyVal,
-                extraHeaders: extraHeaders
-            });
+                apiEndpoint: endpoint,
+                model: currentType === 'openai'
+                    ? ((modelManualInput.value || '').trim() || cachedState.openai.model || '')
+                    : (modelSelect.value || cachedState.ollama.model || FALLBACK_MODELS[0])
+            };
+
+            if (currentType === 'openai') {
+                const apiKeyVal = apiKeyInput ? (apiKeyInput.value || '') : '';
+                let extraHeaders = '';
+                if (extraHeadersInput && extraHeadersInput.value.trim()) {
+                    try {
+                        extraHeaders = JSON.stringify(JSON.parse(extraHeadersInput.value.trim()));
+                    } catch (err) {
+                        testResultPre.textContent = '自定义 Headers JSON 解析失败: ' + err.message;
+                        return;
+                    }
+                }
+                overrides.apiKey = apiKeyVal;
+                overrides.requestTemplate = requestTemplateInput ? requestTemplateInput.value : '';
+                overrides.extraHeaders = extraHeaders;
+            } else {
+                if (cachedState.ollama && cachedState.ollama.requestTemplate) {
+                    overrides.requestTemplate = cachedState.ollama.requestTemplate;
+                }
+                if (cachedState.ollama && cachedState.ollama.extraHeaders) {
+                    overrides.extraHeaders = cachedState.ollama.extraHeaders;
+                }
+            }
+
+            const result = await runTestTranslation(text, overrides);
             testResultPre.textContent = result || '[无结果]';
         } catch (err) {
             testResultPre.textContent = '测试翻译失败: ' + (err.message || err);

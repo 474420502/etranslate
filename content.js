@@ -6,6 +6,114 @@ let savedPanelSize = { width: 500, height: 480 }; // 面板默认尺寸，会被
 let lastSelectionText = '';
 let pointerDownInsideTooltip = false;
 
+const DEFAULT_SERVICE_TYPE = 'ollama';
+const DEFAULT_SOURCE_LANG = 'zh';
+const DEFAULT_TARGET_LANG = 'en';
+
+const DEFAULT_OLLAMA_SETTINGS = {
+    model: 'llama3:latest',
+    apiEndpoint: 'http://localhost:11434',
+    requestTemplate: '',
+    extraHeaders: ''
+};
+
+const DEFAULT_OPENAI_SETTINGS = {
+    model: 'gpt-4o-mini',
+    apiEndpoint: 'https://api.openai.com/v1/chat/completions',
+    apiKey: '',
+    requestTemplate: '',
+    extraHeaders: ''
+};
+
+const STORAGE_KEYS = [
+    'serviceType',
+    'sourceLang',
+    'targetLang',
+    'ollamaSettings',
+    'openaiSettings',
+    'model',
+    'apiEndpoint',
+    'apiKey',
+    'requestTemplate',
+    'extraHeaders'
+];
+
+const deriveSettingsFromStorage = (raw = {}) => {
+    const rawType = typeof raw.serviceType === 'string' ? raw.serviceType.toLowerCase() : DEFAULT_SERVICE_TYPE;
+    const serviceType = (rawType === 'openai' || rawType === 'openapi') ? 'openai' : 'ollama';
+
+    const storedOllama = (raw.ollamaSettings && typeof raw.ollamaSettings === 'object') ? raw.ollamaSettings : {};
+    const storedOpenai = (raw.openaiSettings && typeof raw.openaiSettings === 'object') ? raw.openaiSettings : {};
+
+    const ollama = Object.assign({}, DEFAULT_OLLAMA_SETTINGS, storedOllama);
+    const openai = Object.assign({}, DEFAULT_OPENAI_SETTINGS, storedOpenai);
+
+    if (raw.model) {
+        if (serviceType === 'openai') {
+            openai.model = raw.model;
+        } else {
+            ollama.model = raw.model;
+        }
+    }
+
+    if (raw.apiEndpoint) {
+        if (serviceType === 'openai') {
+            openai.apiEndpoint = raw.apiEndpoint;
+        } else {
+            ollama.apiEndpoint = raw.apiEndpoint;
+        }
+    }
+
+    if (raw.apiKey) {
+        openai.apiKey = raw.apiKey;
+    }
+
+    if (raw.requestTemplate) {
+        if (serviceType === 'openai') {
+            openai.requestTemplate = raw.requestTemplate;
+        } else {
+            ollama.requestTemplate = raw.requestTemplate;
+        }
+    }
+
+    if (raw.extraHeaders) {
+        if (!openai.extraHeaders) {
+            openai.extraHeaders = raw.extraHeaders;
+        }
+        if (serviceType === 'ollama' && !ollama.extraHeaders) {
+            ollama.extraHeaders = raw.extraHeaders;
+        }
+    }
+
+    const sourceLang = raw.sourceLang || DEFAULT_SOURCE_LANG;
+    const targetLang = raw.targetLang || DEFAULT_TARGET_LANG;
+
+    return {
+        serviceType,
+        sourceLang,
+        targetLang,
+        active: serviceType === 'openai' ? openai : ollama,
+        ollama,
+        openai
+    };
+};
+
+const fetchActiveSettings = (callback) => {
+    try {
+        chrome.storage.sync.get(STORAGE_KEYS, (raw) => {
+            try {
+                callback(deriveSettingsFromStorage(raw || {}));
+            } catch (innerErr) {
+                console.warn('解析配置失败:', innerErr);
+                callback(deriveSettingsFromStorage({}));
+            }
+        });
+    } catch (err) {
+        console.warn('读取配置失败:', err);
+        callback(deriveSettingsFromStorage({}));
+    }
+};
+
 // --- 辅助函数：防抖 ---
 function debounce(func, wait) {
     let timeout;
@@ -448,7 +556,7 @@ function removeTooltip(options = {}) {
 function translateText(text, onPartial) {
     return new Promise((resolve, reject) => {
         // read current settings so content-initiated translations use latest model/apiBaseUrl
-        chrome.storage.sync.get(['model', 'apiEndpoint', 'targetLang', 'sourceLang'], (cfg) => {
+        fetchActiveSettings((settings) => {
             const port = chrome.runtime.connect({ name: 'translate' });
             let settled = false;
 
@@ -483,10 +591,15 @@ function translateText(text, onPartial) {
             });
 
             const payload = { text };
-            if (cfg && cfg.model) payload.model = cfg.model;
-            if (cfg && cfg.apiEndpoint) payload.apiEndpoint = cfg.apiEndpoint;
-            if (cfg && cfg.targetLang) payload.targetLang = cfg.targetLang;
-            if (cfg && cfg.sourceLang) payload.sourceLang = cfg.sourceLang;
+            const active = settings.active || {};
+            if (active.model) payload.model = active.model;
+            if (active.apiEndpoint) payload.apiEndpoint = active.apiEndpoint;
+            if (settings.targetLang) payload.targetLang = settings.targetLang;
+            if (settings.sourceLang) payload.sourceLang = settings.sourceLang;
+            if (settings.serviceType) payload.serviceType = settings.serviceType;
+            if (active.apiKey) payload.apiKey = active.apiKey;
+            if (active.requestTemplate) payload.requestTemplate = active.requestTemplate;
+            if (active.extraHeaders) payload.extraHeaders = active.extraHeaders;
 
             try {
                 port.postMessage(payload);
@@ -525,10 +638,10 @@ async function startTranslation(tooltip, opts = {}) {
 
     // read current model/target from storage and show in infoRow
     try {
-        chrome.storage.sync.get(['model', 'targetLang'], (cfg) => {
+        fetchActiveSettings((settings) => {
             try {
-                const modelName = (cfg && cfg.model) ? cfg.model : '';
-                const target = (cfg && cfg.targetLang) ? cfg.targetLang : '';
+                const modelName = (settings.active && settings.active.model) ? settings.active.model : '';
+                const target = settings.targetLang || '';
                 if (tooltip._infoRow) {
                     tooltip._infoRow.textContent = (modelName ? ('模型: ' + modelName) : '') + (modelName && target ? ' · ' : '') + (target ? ('翻译为: ' + target) : '');
                 }
