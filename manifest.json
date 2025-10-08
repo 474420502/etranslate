@@ -5,6 +5,7 @@
     "description": "划词翻译 Chrome 插件，支持本地 Ollama 调用",
     "permissions": [
         "activeTab",
+        "contextMenus",
         "storage",
         "declarativeNetRequestWithHostAccess"
     ],

@@ -312,9 +312,30 @@ function createTooltip(selectedText, position, isExpanded = false) {
         chrome.storage.sync.set({ isAutoTranslateEnabled });
     };
 
-    // copy handler
+    // copy handler - prefer copying the visible translation (resultBlock) when present,
+    // otherwise fallback to copying the internal 'think' text. Also expose a helper
+    // on thinkPre so streaming code can update the button state.
+    const updateCopyBtnState = () => {
+        try {
+            const hasResult = resultBlock && resultBlock.textContent && resultBlock.textContent.trim().length > 0;
+            const hasThink = thinkPre && thinkPre.textContent && thinkPre.textContent.trim().length > 0;
+            copyBtn.disabled = !(hasResult || hasThink);
+        } catch (e) { /* ignore */ }
+    };
+
+    // attach helper for streaming code to call
+    try { if (thinkPre) thinkPre._updateCopyBtn = updateCopyBtnState; } catch (e) { }
+
     copyBtn.addEventListener('click', async () => {
-        const txt = (thinkPre && thinkPre.textContent) ? thinkPre.textContent : '';
+        let txt = '';
+        try {
+            if (resultBlock && resultBlock.textContent && resultBlock.textContent.trim().length > 0) {
+                txt = resultBlock.textContent;
+            } else if (thinkPre && thinkPre.textContent) {
+                txt = thinkPre.textContent;
+            }
+        } catch (e) { txt = '' }
+
         if (!txt) return;
         try {
             if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -480,6 +501,8 @@ async function startTranslation(tooltip, opts = {}) {
             // 再次检查 tooltip 是否仍存在
             if (!document.body.contains(tooltip)) return;
             resultBlock.textContent = cumulative || '';
+            // If available, update copy button state (prefer visible translation)
+            try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); else updateCopyBtnState(); } catch (e) { }
             if (statusSpan.textContent === '正在连接...') {
                 statusSpan.textContent = '接收数据中...';
             }
@@ -489,6 +512,7 @@ async function startTranslation(tooltip, opts = {}) {
                     thinkPre.textContent = think || '';
                     // enable/disable buttons based on content
                     try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                    try { if (thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
                     try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
                     // if think has content, keep details visible as collapsed by default
                     if (think && think.trim().length > 0 && thinkDetails && !thinkDetails.hasAttribute('open')) {
@@ -511,6 +535,7 @@ async function startTranslation(tooltip, opts = {}) {
             if (thinkPre) {
                 thinkPre.textContent = think || '';
                 try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                try { if (thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
                 try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
             }
         } catch (e) { }
@@ -519,6 +544,7 @@ async function startTranslation(tooltip, opts = {}) {
         try { tooltip._translateRetries = 0; } catch (e) { /* ignore */ }
 
         resultBlock.textContent = final || resultBlock.textContent || '无翻译内容';
+        try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); else updateCopyBtnState(); } catch (e) { }
         statusSpan.textContent = '翻译完成';
     } catch (error) {
         // 检查 tooltip 是否仍存在
@@ -581,6 +607,11 @@ document.addEventListener('mouseup', async function (event) {
 
 document.addEventListener('mousedown', function (event) {
     pointerDownInsideTooltip = !!(event.target && event.target.closest && event.target.closest('#etranslate-tooltip'));
+    // If it's a right-click (button === 2), do not remove the tooltip or clear the selection,
+    // so native context menu / copy will work as expected. Only remove on left-clicks outside the tooltip.
+    if (event.button === 2) {
+        return;
+    }
     if (pointerDownInsideTooltip) {
         return;
     }
@@ -591,5 +622,56 @@ document.addEventListener('mousedown', function (event) {
 document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
         removeTooltip({ clearSelection: true });
+    }
+});
+
+// Handle messages from background (context menu actions)
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    try {
+        if (!msg || msg.action !== 'etr_copy') return;
+        const type = msg.type || 'translation';
+
+        // helper to copy text
+        const doCopy = async (txt) => {
+            if (!txt) return false;
+            try {
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(txt);
+                } else {
+                    const ta = document.createElement('textarea');
+                    ta.value = txt;
+                    ta.style.position = 'fixed'; ta.style.left = '-9999px';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    ta.remove();
+                }
+                return true;
+            } catch (e) {
+                return false;
+            }
+        };
+
+        if (type === 'translation') {
+            // prefer visible translation in tooltip, fall back to selection
+            let txt = '';
+            if (currentTooltip && currentTooltip.resultBlock && currentTooltip.resultBlock.textContent && currentTooltip.resultBlock.textContent.trim().length > 0) {
+                txt = currentTooltip.resultBlock.textContent;
+            } else {
+                const sel = window.getSelection();
+                txt = sel ? sel.toString() : '';
+            }
+            doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
+            return true; // indicate async
+        }
+
+        if (type === 'original') {
+            const sel = window.getSelection();
+            const txt = sel ? sel.toString() : '';
+            doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
+            return true;
+        }
+    } catch (e) {
+        // ignore
     }
 });

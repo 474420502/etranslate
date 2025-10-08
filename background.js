@@ -166,3 +166,26 @@ chrome.runtime.onConnect.addListener((port) => {
         }
     });
 });
+
+// Create context menu entries for copying translation / original selection
+chrome.runtime.onInstalled.addListener(() => {
+    try {
+        chrome.contextMenus.create({ id: 'etr_copy_translation', title: '复制 翻译文本', contexts: ['selection'] });
+        chrome.contextMenus.create({ id: 'etr_copy_original', title: '复制 原文（选中文本）', contexts: ['selection'] });
+    } catch (e) {
+        console.warn('创建上下文菜单失败:', e);
+    }
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+    if (!tab || !tab.id) return;
+    if (info.menuItemId === 'etr_copy_translation') {
+        chrome.tabs.sendMessage(tab.id, { action: 'etr_copy', type: 'translation' }, (resp) => {
+            // ignore response
+        });
+    } else if (info.menuItemId === 'etr_copy_original') {
+        chrome.tabs.sendMessage(tab.id, { action: 'etr_copy', type: 'original' }, (resp) => {
+            // ignore response
+        });
+    }
+});
