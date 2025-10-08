@@ -3,6 +3,8 @@
 let currentTooltip = null;
 let isAutoTranslateEnabled = false; // 用于存储自动翻译开关的状态
 let savedPanelSize = { width: 500, height: 250 }; // 面板默认尺寸，会被加载的尺寸覆盖
+let lastSelectionText = '';
+let pointerDownInsideTooltip = false;
 
 // --- 辅助函数：防抖 ---
 function debounce(func, wait) {
@@ -229,6 +231,7 @@ function createTooltip(selectedText, position, isExpanded = false) {
     tooltip.autoTranslateCheckbox = autoTranslateCheckbox;
 
     currentTooltip = tooltip;
+    lastSelectionText = selectedText;
 
     // --- 展开/翻译逻辑 ---
     const expandAndTranslate = () => {
@@ -362,14 +365,35 @@ function createTooltip(selectedText, position, isExpanded = false) {
 }
 
 // 移除 tooltip
-function removeTooltip() {
+function removeTooltip(options = {}) {
+    const { clearSelection = false } = options;
+
     if (currentTooltip) {
+        // 如果正在翻译，尝试中断（可选：断开端口）
+        if (currentTooltip.isTranslating) {
+            // 这里可以添加中断逻辑，但简单移除元素即可
+            console.log('正在移除正在翻译的 tooltip');
+        }
         // 清理ResizeObserver
         if (currentTooltip._resizeObserver) {
             currentTooltip._resizeObserver.disconnect();
         }
         currentTooltip.remove();
         currentTooltip = null;
+    }
+
+    pointerDownInsideTooltip = false;
+
+    if (clearSelection) {
+        try {
+            const selection = window.getSelection();
+            if (selection && typeof selection.removeAllRanges === 'function') {
+                selection.removeAllRanges();
+            }
+        } catch (err) {
+            console.warn('清除选择时出错:', err);
+        }
+        lastSelectionText = '';
     }
 }
 
@@ -437,6 +461,12 @@ async function startTranslation(tooltip, opts = {}) {
     if (tooltip.isTranslating) return;
     tooltip.isTranslating = true;
 
+    // 检查 tooltip 是否仍存在
+    if (!document.body.contains(tooltip)) {
+        console.log('Tooltip 已移除，停止翻译');
+        return;
+    }
+
     statusSpan.textContent = '正在连接...';
     resultBlock.textContent = '';
 
@@ -445,6 +475,8 @@ async function startTranslation(tooltip, opts = {}) {
         if (typeof tooltip._translateRetries !== 'number') tooltip._translateRetries = 0;
 
         const res = await translateText(selectedText, (cumulative, partial, think) => {
+            // 再次检查 tooltip 是否仍存在
+            if (!document.body.contains(tooltip)) return;
             resultBlock.textContent = cumulative || '';
             if (statusSpan.textContent === '正在连接...') {
                 statusSpan.textContent = '接收数据中...';
@@ -463,6 +495,9 @@ async function startTranslation(tooltip, opts = {}) {
                 } catch (e) { /* ignore */ }
             }
         });
+
+        // 检查 tooltip 是否仍存在
+        if (!document.body.contains(tooltip)) return;
 
         const final = (res && typeof res === 'object') ? (res.final || '') : (res || '');
         const think = (res && typeof res === 'object') ? (res.think || '') : '';
@@ -484,6 +519,8 @@ async function startTranslation(tooltip, opts = {}) {
         resultBlock.textContent = final || resultBlock.textContent || '无翻译内容';
         statusSpan.textContent = '翻译完成';
     } catch (error) {
+        // 检查 tooltip 是否仍存在
+        if (!document.body.contains(tooltip)) return;
         console.error('翻译过程错误:', error);
         const msg = (error && error.message) ? error.message : String(error || '');
 
@@ -501,44 +538,56 @@ async function startTranslation(tooltip, opts = {}) {
             statusSpan.textContent = '错误';
         }
     } finally {
-        tooltip.isTranslating = false;
+        if (document.body.contains(tooltip)) {
+            tooltip.isTranslating = false;
+        }
     }
 }
 
 // 监听鼠标释放事件（划词结束）
 document.addEventListener('mouseup', async function (event) {
+    const startedInsideTooltip = pointerDownInsideTooltip;
+    pointerDownInsideTooltip = false;
+
+    if (startedInsideTooltip) {
+        return;
+    }
+
     // 避免在 tooltip 内部选择或点击时触发新的 tooltip
     if (event.target && event.target.closest && event.target.closest('#etranslate-tooltip')) {
         return;
     }
 
     const selection = window.getSelection();
-    const selectedText = selection.toString().trim();
+    const rawSelectedText = selection ? selection.toString() : '';
+    const selectedText = rawSelectedText.trim();
+    const isSelectionCollapsed = !selection || selection.isCollapsed;
 
     console.log('选中的文本:', selectedText);
 
-    if (selectedText.length > 5 && selectedText.length < 5000) { // 增加长度限制
+    // 检查选中文本：至少2个字符，且包含字集（字母、数字、中文等），并且确实存在选区
+    const hasValidText = !isSelectionCollapsed && selectedText.length >= 2 && /[\w\u4e00-\u9fff]/.test(selectedText);
+
+    if (hasValidText) {
         // 根据开关状态决定是直接展开还是只显示图标
         createTooltip(selectedText, event, isAutoTranslateEnabled);
     } else {
-        // **修改点**: 只有在没有选择文本时才通过 mouseup 移除。
-        // 如果用户在页面其他地方选择了短文本，旧的 tooltip 也应该消失。
-        if (selectedText.length === 0) {
-            removeTooltip();
-        }
+        // 如果没有有效选中文本，移除任何现有的 tooltip，并清理之前的选择
+        removeTooltip({ clearSelection: true });
     }
 });
 
 document.addEventListener('mousedown', function (event) {
-    if (!currentTooltip) return;
-    if (!currentTooltip.contains(event.target)) {
-        removeTooltip();
+    pointerDownInsideTooltip = !!(event.target && event.target.closest && event.target.closest('#etranslate-tooltip'));
+    if (pointerDownInsideTooltip) {
+        return;
     }
+    removeTooltip({ clearSelection: true });
 });
 
 // 监听键盘事件，按 ESC 键移除 tooltip
 document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
-        removeTooltip();
+        removeTooltip({ clearSelection: true });
     }
 });
