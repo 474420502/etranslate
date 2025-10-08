@@ -4,13 +4,53 @@
 
 ## 功能特点
 
-- 划词翻译：在任意网页上选择文本，自动显示翻译结果
-- 支持中英文互译
-- 使用本地 Ollama 服务，无需网络依赖
-- 支持流式输出，划词后即时看到翻译增量
-- 可自定义源语言、目标语言和后端模型/接口地址
-- 可自定义源语言和目标语言
 
+## Ollama API: 完整请求/响应 及 本地测试脚本
+
+下面给出扩展与 Ollama 的完整交互规范（请求字段、流式响应格式、示例请求/响应），以及一个简单的本地 Node.js 测试脚本，用来验证 Ollama `/api/generate` 的流式输出是否符合扩展的期望。
+
+注意：此脚本假设你在本地运行 Ollama（默认地址 `http://localhost:11434`）并且 Node.js >= 18（包含全局 fetch）。
+
+1) /api/tags (GET)
+   - 用途：popup 用来加载可用模型列表
+   - 示例：GET http://localhost:11434/api/tags
+   - 期望返回：JSON，包含 `models` 数组，数组元素对象包含 `name` 或 `model` 字段
+
+2) /api/generate (POST)
+   - 用途：生成（支持流式）文本，扩展以流式 NDJSON 为首选
+   - 请求头：Content-Type: application/json
+   - 请求体示例：
+      {
+         "model": "llama3:latest",
+         "prompt": "<由扩展构造的 prompt，见 background.js 的 buildPrompt>",
+         "stream": true
+      }
+
+   - 流式响应（NDJSON，每行一个 JSON）示例：
+      {"response":"Hello"}\n
+      {"response":" world"}\n
+      {"done":true}\n
+      扩展会把每一行解析为 JSON，累积 `response` 字段的值并通过 long-lived port 将 `{ partial, cumulative }` 发送给 content/popup，结束时发送 `{ done: true, final: cumulative }`。
+
+   - 非流式响应回退：如果响应不是流（`response.body` 不存在），扩展会尝试 parse JSON，读取 `response` 字段作为最终结果并返回。
+
+3) curl 测试范例（不流式示例）
+   curl -X POST 'http://localhost:11434/api/generate' \
+      -H 'Content-Type: application/json' \
+      -d '{"model":"llama3:latest","prompt":"Hello","stream":false}'
+
+4) 本地 Node.js 测试脚本（流式 NDJSON 解析）
+   - 路径：`tools/ollama_test.js`
+   - 用法：
+      node tools/ollama_test.js [apiBaseUrl] [model] [text]
+      例如：
+      node tools/ollama_test.js http://localhost:11434 llama3:latest "这是一个测试，翻译成英文"
+
+   - 该脚本会把每个收到的增量 `response` 打印为 `[PARTIAL]`，最终打印 `[DONE]` 及累计结果，行为与扩展后台的 `handleStreamResponse` 一致。
+
+5) 运行前提
+   - 本地运行 Ollama（或把 `apiBaseUrl` 指向你的 Ollama 实例）
+   - Node.js >= 18（若低版本，请安装 Node 18+ 或用 Python 脚本替代）
 ## 安装步骤
 
 1. 确保已安装 Ollama 并运行服务：

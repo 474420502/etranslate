@@ -5,6 +5,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const sourceLangSelect = document.getElementById('sourceLang');
     const targetLangSelect = document.getElementById('targetLang');
     const apiBaseInput = document.getElementById('apiBaseUrl');
+    const serviceTypeSelect = document.getElementById('serviceType');
+    const modelManualInput = document.getElementById('modelManual');
+    const apiKeyInput = document.getElementById('apiKey');
+    const apiGeneratePathInput = document.getElementById('apiGeneratePath');
+    const requestTemplateInput = document.getElementById('requestTemplate');
+    const openaiSettings = document.getElementById('openaiSettings');
     const saveButton = document.getElementById('save');
     const testButton = document.getElementById('test');
     const statusDiv = document.getElementById('status');
@@ -88,16 +94,33 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    chrome.storage.sync.get(['model', 'sourceLang', 'targetLang', 'apiBaseUrl'], (result) => {
+    chrome.storage.sync.get(['model', 'serviceType', 'sourceLang', 'targetLang', 'apiBaseUrl', 'apiKey', 'apiGeneratePath', 'requestTemplate'], (result) => {
         if (result.sourceLang) {
             sourceLangSelect.value = result.sourceLang;
         }
         if (result.targetLang) {
             targetLangSelect.value = result.targetLang;
         }
+        if (result.serviceType) serviceTypeSelect.value = result.serviceType;
 
         const initialBase = result.apiBaseUrl || DEFAULT_BASE;
         apiBaseInput.value = initialBase;
+        if (result.apiKey) apiKeyInput.value = result.apiKey;
+        if (result.apiGeneratePath) document.getElementById('apiGeneratePath').value = result.apiGeneratePath;
+        if (result.requestTemplate) document.getElementById('requestTemplate').value = result.requestTemplate;
+        // show/hide OpenAI-specific fields
+        const isOpenAI = serviceTypeSelect.value === 'openai';
+        openaiSettings.style.display = isOpenAI ? 'block' : 'none';
+
+        // show model UI accordingly
+        if (!isOpenAI) {
+            modelSelect.style.display = '';
+            modelManualInput.style.display = 'none';
+        } else {
+            modelSelect.style.display = 'none';
+            modelManualInput.style.display = 'block';
+            if (result.model) modelManualInput.value = result.model;
+        }
 
         loadModels(initialBase, result.model || modelSelect.value).catch((err) => {
             console.error('初始化模型列表失败:', err);
@@ -109,12 +132,22 @@ document.addEventListener('DOMContentLoaded', () => {
         const sourceLang = sourceLangSelect.value;
         const targetLang = targetLangSelect.value;
         const apiBaseUrl = normalizeBase(apiBaseInput.value);
+        const apiKey = (apiKeyInput && apiKeyInput.value) ? apiKeyInput.value : '';
+
+        const apiGeneratePath = document.getElementById('apiGeneratePath').value || '';
+        const requestTemplate = document.getElementById('requestTemplate').value || '';
+        const serviceType = serviceTypeSelect.value || 'ollama';
+        const modelToSave = serviceType === 'ollama' ? modelSelect.value : (modelManualInput.value || modelSelect.value);
 
         chrome.storage.sync.set({
-            model,
+            model: modelToSave,
+            serviceType,
             sourceLang,
             targetLang,
-            apiBaseUrl
+            apiBaseUrl,
+            apiKey,
+            apiGeneratePath,
+            requestTemplate
         }, () => {
             saveButton.textContent = '已保存';
             setTimeout(() => {
@@ -127,6 +160,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     apiBaseInput.addEventListener('change', () => {
         loadModels(apiBaseInput.value, modelSelect.value).catch(() => { });
+    });
+
+    serviceTypeSelect.addEventListener('change', () => {
+        const isOpenAI = serviceTypeSelect.value === 'openai';
+        openaiSettings.style.display = isOpenAI ? 'block' : 'none';
+
+        if (!isOpenAI) {
+            modelSelect.style.display = '';
+            modelManualInput.style.display = 'none';
+            // refresh models for Ollama
+            loadModels(apiBaseInput.value, modelSelect.value).catch(() => { });
+        } else {
+            modelSelect.style.display = 'none';
+            modelManualInput.style.display = 'block';
+        }
     });
 
     testButton.addEventListener('click', async () => {
@@ -199,6 +247,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (overrides.apiBaseUrl) payload.apiBaseUrl = overrides.apiBaseUrl;
                 if (overrides.sourceLang) payload.sourceLang = overrides.sourceLang;
                 if (overrides.targetLang) payload.targetLang = overrides.targetLang;
+                if (overrides.apiKey) payload.apiKey = overrides.apiKey;
+                if (overrides.apiGeneratePath) payload.apiGeneratePath = overrides.apiGeneratePath;
+                if (overrides.requestTemplate) payload.requestTemplate = overrides.requestTemplate;
                 port.postMessage(payload);
             } catch (err) {
                 cleanup();
@@ -217,9 +268,11 @@ document.addEventListener('DOMContentLoaded', () => {
         testTranslateButton.disabled = true;
         try {
             // include explicit source/target so test uses chosen languages
+            const apiKeyVal = apiKeyInput ? (apiKeyInput.value || '') : '';
             const result = await runTestTranslation(text, {
                 sourceLang: sourceLangSelect.value,
-                targetLang: targetLangSelect.value
+                targetLang: targetLangSelect.value,
+                apiKey: apiKeyVal
             });
             testResultPre.textContent = result || '[无结果]';
         } catch (err) {

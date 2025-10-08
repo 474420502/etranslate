@@ -30,10 +30,16 @@
 </head>
 <body>
   <h3>翻译设置</h3>
+  <label>服务类型:</label>
+  <select id="serviceType">
+    <option value="ollama">Ollama (本地)</option>
+    <option value="openai">OpenAI / 其他</option>
+  </select>
   <label>模型选择:</label>
   <select id="model">
     <option value="">加载模型中...</option>
   </select>
+  <input id="modelManual" type="text" placeholder="手动输入模型名（OpenAI 或 其他）" style="width:100%;padding:5px;box-sizing:border-box;display:none;margin-top:6px;" />
 
   <label>源语言:</label>
   <select id="sourceLang">
@@ -102,6 +108,17 @@
 
   <label>API 地址:</label>
   <input id="apiBaseUrl" type="text" placeholder="http://localhost:11434" style="width: 100%; padding: 5px; box-sizing: border-box;" />
+
+  <div id="openaiSettings" style="display:none;">
+    <label>API Key (可选，用于 OpenAI 等需要密钥的服务):</label>
+    <input id="apiKey" type="password" placeholder="sk-..." style="width: 100%; padding: 5px; box-sizing: border-box;" />
+
+    <label>Generate 路径或全路径 (例如 /api/generate 或 https://example.com/api/generate):</label>
+    <input id="apiGeneratePath" type="text" placeholder="/api/generate 或 完整 URL" style="width: 100%; padding: 5px; box-sizing: border-box;" />
+
+    <label>请求模板 (JSON，使用占位符 {{model}} {{prompt}} {{messages}} {{stream}}):</label>
+    <textarea id="requestTemplate" rows="4" style="width:100%;box-sizing:border-box;padding:6px;resize:vertical;" placeholder='{"model": {{model}}, "prompt": {{prompt}}, "stream": true}'></textarea>
+  </div>
 
   <button id="save">保存设置</button>
   <button id="test" style="margin-top:6px;background:#34a853;">测试连接</button>

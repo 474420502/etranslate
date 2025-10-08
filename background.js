@@ -51,12 +51,13 @@ function buildPrompt(text, targetLang, sourceLang) {
 
 function loadSettings() {
     return new Promise((resolve) => {
-        chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS), (result) => {
+        chrome.storage.sync.get(Object.keys(DEFAULT_SETTINGS).concat(['apiKey']), (result) => {
             resolve({
                 model: result.model || DEFAULT_SETTINGS.model,
                 sourceLang: result.sourceLang || DEFAULT_SETTINGS.sourceLang,
                 targetLang: result.targetLang || DEFAULT_SETTINGS.targetLang,
-                apiBaseUrl: sanitizeBaseUrl(result.apiBaseUrl || DEFAULT_SETTINGS.apiBaseUrl)
+                apiBaseUrl: sanitizeBaseUrl(result.apiBaseUrl || DEFAULT_SETTINGS.apiBaseUrl),
+                apiKey: result.apiKey || ''
             });
         });
     });
@@ -163,12 +164,18 @@ chrome.runtime.onConnect.addListener((port) => {
         }
 
         let settings = await loadSettings();
+        // read serviceType if present (default to 'ollama')
+        const serviceType = (msg.serviceType || settings.serviceType || 'ollama').toLowerCase();
         // allow overrides from the sender (popup) without forcing a save
         if (msg.apiBaseUrl) {
             settings.apiBaseUrl = sanitizeBaseUrl(msg.apiBaseUrl);
         }
         if (msg.model) {
             settings.model = msg.model;
+        }
+        // per-request apiKey override
+        if (msg.apiKey) {
+            settings.apiKey = msg.apiKey;
         }
         // allow per-request overrides for source/target language
         const requestTarget = msg.targetLang || settings.targetLang;
@@ -193,16 +200,60 @@ chrome.runtime.onConnect.addListener((port) => {
             let firstChunkTime = null;
             let watchdogTimer = null;
 
-            const response = await fetch(apiUrl, {
+            // determine fetch URL: allow full path override via apiGeneratePath
+            let fetchUrl = apiUrl; // default = settings.apiBaseUrl + '/api/generate'
+            if (msg.apiGeneratePath) {
+                // per-request override
+                const p = msg.apiGeneratePath.trim();
+                if (/^https?:\/\//i.test(p)) fetchUrl = p;
+                else fetchUrl = settings.apiBaseUrl.replace(/\/$/, '') + '/' + p.replace(/^\//, '');
+            } else if (settings.apiGeneratePath) {
+                const p = settings.apiGeneratePath.trim();
+                if (p) {
+                    if (/^https?:\/\//i.test(p)) fetchUrl = p;
+                    else fetchUrl = settings.apiBaseUrl.replace(/\/$/, '') + '/' + p.replace(/^\//, '');
+                }
+            }
+
+            // build request body using requestTemplate if provided
+            const template = (msg.requestTemplate || settings.requestTemplate || '').trim();
+            const headers = { 'Content-Type': 'application/json' };
+
+            // determine if we should treat this as OpenAI-style (make available to streaming parser)
+            const isOpenAI = serviceType === 'openai' || /openai|api\.openai\.com/i.test(fetchUrl) || /\/v1\/chat\/completions/.test(fetchUrl);
+
+            // helper to JSON-escape a value for safe insertion into templates
+            const jsonSafe = (v) => {
+                try {
+                    return JSON.stringify(v);
+                } catch (e) {
+                    return JSON.stringify(String(v));
+                }
+            };
+
+            let body = null;
+            if (template) {
+                // replace placeholders {{model}} {{prompt}} {{stream}} {{messages}}
+                body = template.replace(/\{\{\s*model\s*\}\}/g, jsonSafe(settings.model))
+                    .replace(/\{\{\s*prompt\s*\}\}/g, jsonSafe(prompt))
+                    .replace(/\{\{\s*stream\s*\}\}/g, 'true')
+                    .replace(/\{\{\s*messages\s*\}\}/g, jsonSafe([{ role: 'user', content: prompt }]));
+            } else {
+                // fallback: if target URL looks like OpenAI, use chat body
+                if (isOpenAI) {
+                    const messages = [{ role: 'user', content: prompt }];
+                    const openaiBody = { model: settings.model, messages, stream: true };
+                    body = JSON.stringify(openaiBody);
+                    if (settings.apiKey) headers['Authorization'] = `Bearer ${settings.apiKey}`;
+                } else {
+                    body = JSON.stringify({ model: settings.model, prompt, stream: true });
+                }
+            }
+
+            const response = await fetch(fetchUrl, {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    model: settings.model,
-                    prompt,
-                    stream: true
-                }),
+                headers,
+                body,
                 signal: abortController.signal
             });
 
@@ -231,42 +282,24 @@ chrome.runtime.onConnect.addListener((port) => {
                 return;
             }
 
-            if (!response.body) {
-                const data = await response.json();
-                const finalText = data.response ? data.response : JSON.stringify(data);
-                safePostMessage(port, { partial: finalText, cumulative: finalText }, () => disconnected);
-                safePostMessage(port, { done: true, final: finalText }, () => disconnected);
-                return;
-            }
-            // 包装 reader ，记录首包时间
+            // At this point response.body exists and is a ReadableStream; read it directly
             const reader = response.body.getReader();
-            const stream = new ReadableStream({
-                start(controller) {
-                    function push() {
-                        reader.read().then(({ done, value }) => {
-                            if (done) {
-                                controller.close();
-                                return;
-                            }
-                            if (!firstChunkTime) {
-                                firstChunkTime = Date.now();
-                                console.log('[etranslate] 收到首个流片段, 延迟(ms)=', firstChunkTime - startTime);
-                                if (watchdogTimer) {
-                                    clearTimeout(watchdogTimer);
-                                    watchdogTimer = null;
-                                }
-                            }
-                            controller.enqueue(value);
-                            push();
-                        }).catch(err => {
-                            console.error('[etranslate] 读取流失败', err);
-                            controller.error(err);
-                        });
-                    }
-                    push();
-                }
-            });
+            const decoder = new TextDecoder('utf-8');
+            let buffer = '';
+            let cumulative = '';
 
+            const onFirstChunk = () => {
+                if (!firstChunkTime) {
+                    firstChunkTime = Date.now();
+                    console.log('[etranslate] 收到第一个流片段, 延迟(ms)=', firstChunkTime - startTime);
+                    if (watchdogTimer) {
+                        clearTimeout(watchdogTimer);
+                        watchdogTimer = null;
+                    }
+                }
+            };
+
+            // set watchdog for first chunk
             watchdogTimer = setTimeout(() => {
                 if (!firstChunkTime) {
                     console.warn('[etranslate] 超时未收到流数据 (8s)');
@@ -275,15 +308,99 @@ chrome.runtime.onConnect.addListener((port) => {
                 }
             }, 8000);
 
-            await handleStreamResponse(new Response(stream), port, () => disconnected);
+            while (true) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                onFirstChunk();
+                buffer += decoder.decode(value, { stream: true });
+
+                let newlineIndex;
+                while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+                    const line = buffer.slice(0, newlineIndex).trim();
+                    buffer = buffer.slice(newlineIndex + 1);
+                    if (!line) continue;
+
+                    if (isOpenAI && line.startsWith('data:')) {
+                        const payloadText = line.replace(/^data:\s*/, '');
+                        if (payloadText === '[DONE]') {
+                            safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
+                            if (watchdogTimer) clearTimeout(watchdogTimer);
+                            return;
+                        }
+                        try {
+                            const payload = JSON.parse(payloadText);
+                            const choices = payload.choices || [];
+                            for (const ch of choices) {
+                                const delta = ch.delta || {};
+                                if (delta.content) {
+                                    cumulative += delta.content;
+                                    const delivered = safePostMessage(port, { partial: delta.content, cumulative }, () => disconnected);
+                                    if (!delivered) {
+                                        if (watchdogTimer) clearTimeout(watchdogTimer);
+                                        return;
+                                    }
+                                }
+                            }
+                        } catch (err) {
+                            console.warn('无法解析 SSE data JSON:', payloadText.slice(0, 200), err);
+                        }
+                    } else {
+                        // try parse as NDJSON JSON line
+                        try {
+                            const payload = JSON.parse(line);
+                            if (payload.error) {
+                                throw new Error(payload.error);
+                            }
+                            if (typeof payload.response === 'string' && payload.response.length > 0) {
+                                cumulative += payload.response;
+                                const delivered = safePostMessage(port, { partial: payload.response, cumulative }, () => disconnected);
+                                if (!delivered) {
+                                    if (watchdogTimer) clearTimeout(watchdogTimer);
+                                    return;
+                                }
+                            }
+                            if (payload.done) {
+                                safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
+                                if (watchdogTimer) clearTimeout(watchdogTimer);
+                                return;
+                            }
+                        } catch (err) {
+                            // not JSON, ignore
+                        }
+                    }
+                }
+            }
+
+            // handle leftover buffer
+            if (buffer.trim()) {
+                const text = buffer.trim();
+                if (isOpenAI && text === '[DONE]') {
+                    safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
+                    if (watchdogTimer) clearTimeout(watchdogTimer);
+                    return;
+                }
+                try {
+                    const payload = JSON.parse(text);
+                    if (payload.response) cumulative += payload.response;
+                    if (payload.done) {
+                        safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
+                        if (watchdogTimer) clearTimeout(watchdogTimer);
+                        return;
+                    }
+                } catch (err) {
+                    // ignore
+                }
+            }
+
             if (watchdogTimer) clearTimeout(watchdogTimer);
+            safePostMessage(port, { done: true, final: cumulative }, () => disconnected);
         } catch (err) {
-            if (err.name === 'AbortError') {
+            if (err && err.name === 'AbortError') {
                 console.log('翻译请求已取消');
                 return;
             }
             console.error('流式翻译错误:', err);
-            safePostMessage(port, { error: err.message || String(err) }, () => disconnected);
+            safePostMessage(port, { error: err && err.message ? err.message : String(err) }, () => disconnected);
         } finally {
             abortController = null;
         }
