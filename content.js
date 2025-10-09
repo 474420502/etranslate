@@ -155,7 +155,7 @@ chrome.storage.sync.get('isAutoTranslateEnabled', (result) => {
     isAutoTranslateEnabled = !!result.isAutoTranslateEnabled;
 });
 // 加载用户调整过的面板尺寸
-chrome.storage.local.get('panelSize', (result) => {
+chrome.storage.sync.get('panelSize', (result) => {
     if (result.panelSize && result.panelSize.width && result.panelSize.height) {
         savedPanelSize = result.panelSize;
     }
@@ -164,7 +164,7 @@ chrome.storage.local.get('panelSize', (result) => {
 // 使用防抖函数来保存面板尺寸，延迟500毫秒执行
 const savePanelSizeDebounced = debounce((newSize) => {
     try {
-        chrome.storage.local.set({ panelSize: newSize }, () => {
+        chrome.storage.sync.set({ panelSize: newSize }, () => {
             if (chrome.runtime.lastError) {
                 console.warn('保存面板尺寸时出错:', chrome.runtime.lastError.message || chrome.runtime.lastError);
             }
@@ -172,7 +172,7 @@ const savePanelSizeDebounced = debounce((newSize) => {
     } catch (err) {
         console.warn('保存面板尺寸时出错 (sync):', err);
     }
-}, 500);
+}, 100);
 
 // 监听 storage 变化：当 isAutoTranslateEnabled 被设置为 true 时，如果当前有 tooltip 且还未展开，自动展开并开始翻译
 chrome.storage.onChanged.addListener((changes, area) => {
