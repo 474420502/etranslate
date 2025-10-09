@@ -20,13 +20,42 @@ let lastSelectionSnapshot = '';
 let lastMouseupEventData = null; // 仅保存需要的坐标
 let autoTranslateTimestamps = []; // 过去 1 秒内已执行的自动翻译时间戳
 
+// 新增：鼠标容错变量
+let lastMousedownPosition = null; // { x, y, time }
+const MIN_SELECTION_DISTANCE = 5; // 最小选区移动距离（像素），避免误触
+const MAX_SELECTION_TIME = 2000; // 最大选区时间（毫秒），避免长时间拖拽
+
+// --- 辅助函数：节流 ---
+function throttle(func, limit) {
+    let inThrottle;
+    return function executedFunction(...args) {
+        if (!inThrottle) {
+            func.apply(this, args);
+            inThrottle = true;
+            setTimeout(() => inThrottle = false, limit);
+        }
+    };
+}
+
+// --- 辅助函数：防抖 ---
+function debounce(func, wait) {
+    let timeout;
+    return function executedFunction(...args) {
+        clearTimeout(timeout);
+        timeout = setTimeout(() => {
+            timeout = null;
+            func.apply(this, args);
+        }, wait);
+    };
+}
+
 // 记录最近的鼠标位置 (可用于后续更智能的面板定位)
 let lastMouse = { x: 0, y: 0, t: 0 };
-document.addEventListener('mousemove', (e) => {
+document.addEventListener('mousemove', throttle((e) => {
     lastMouse.x = e.pageX;
     lastMouse.y = e.pageY;
     lastMouse.t = performance.now();
-}, { passive: true });
+}, 50), { passive: true }); // 每50ms更新一次
 
 const DEFAULT_SERVICE_TYPE = 'ollama';
 const DEFAULT_SOURCE_LANG = 'zh';
@@ -136,17 +165,39 @@ const fetchActiveSettings = (callback) => {
     }
 };
 
-// --- 辅助函数：防抖 ---
-function debounce(func, wait) {
-    let timeout;
-    return function executedFunction(...args) {
-        const later = () => {
-            clearTimeout(timeout);
-            func(...args);
-        };
-        clearTimeout(timeout);
-        timeout = setTimeout(later, wait);
-    };
+// 缓存设置，避免频繁读取存储
+let cachedSettings = null;
+let settingsCacheTime = 0;
+const SETTINGS_CACHE_DURATION = 5000; // 5秒缓存
+
+const fetchActiveSettingsCached = (callback) => {
+    const now = Date.now();
+    if (cachedSettings && (now - settingsCacheTime) < SETTINGS_CACHE_DURATION) {
+        callback(cachedSettings);
+        return;
+    }
+    fetchActiveSettings((settings) => {
+        cachedSettings = settings;
+        settingsCacheTime = now;
+        callback(settings);
+    });
+};
+
+// --- 辅助函数：获取选中文本 ---
+function getSelectedText() {
+    try {
+        const selection = window.getSelection();
+        return selection ? selection.toString().trim() : '';
+    } catch (e) {
+        return '';
+    }
+}
+
+// --- 辅助函数：检查是否在交互元素上 ---
+function isInteractiveElement(target) {
+    if (!target || !target.closest) return false;
+    const interactiveSelector = 'a, button, input, textarea, select, [contenteditable="true"], [role="button"], [onclick]';
+    return !!target.closest(interactiveSelector);
 }
 
 // --- 加载持久化数据 ---
@@ -172,7 +223,7 @@ const savePanelSizeDebounced = debounce((newSize) => {
     } catch (err) {
         console.warn('保存面板尺寸时出错 (sync):', err);
     }
-}, 100);
+}, 500);
 
 // 监听 storage 变化：当 isAutoTranslateEnabled 被设置为 true 时，如果当前有 tooltip 且还未展开，自动展开并开始翻译
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -632,7 +683,7 @@ function removeTooltip(options = {}) {
 function translateText(text, onPartial) {
     return new Promise((resolve, reject) => {
         // read current settings so content-initiated translations use latest model/apiBaseUrl
-        fetchActiveSettings((settings) => {
+        fetchActiveSettingsCached((settings) => {
             const port = chrome.runtime.connect({ name: 'translate' });
             let settled = false;
 
@@ -714,7 +765,7 @@ async function startTranslation(tooltip, opts = {}) {
 
     // read current model/target from storage and show in infoRow
     try {
-        fetchActiveSettings((settings) => {
+        fetchActiveSettingsCached((settings) => {
             try {
                 const modelName = (settings.active && settings.active.model) ? settings.active.model : '';
                 const target = settings.targetLang || '';
@@ -857,17 +908,39 @@ document.addEventListener('mouseup', async function (event) {
     }
 
     // 如果鼠标释放发生在交互元素上（链接、按钮、输入框、可编辑区域），不要创建 tooltip
-    try {
-        const interactiveSelector = 'a, button, input, textarea, select, [contenteditable="true"]';
-        if (event.target && event.target.closest && event.target.closest(interactiveSelector)) {
+    if (isInteractiveElement(event.target)) {
+        return;
+    }
+
+    // 新增：只处理左键释放
+    if (event.button !== 0) {
+        return;
+    }
+
+    // 新增：检查鼠标移动距离，避免误触
+    if (lastMousedownPosition) {
+        const dx = event.pageX - lastMousedownPosition.x;
+        const dy = event.pageY - lastMousedownPosition.y;
+        const distance = Math.sqrt(dx * dx + dy * dy);
+        if (distance < MIN_SELECTION_DISTANCE) {
             return;
+        }
+        // 检查选区时间，避免长时间拖拽
+        const duration = performance.now() - lastMousedownPosition.time;
+        if (duration > MAX_SELECTION_TIME) {
+            return;
+        }
+    }
+
+    // 新增：避免在 iframe 内触发
+    try {
+        if (window !== window.top) {
+            return; // 在 iframe 内，不触发
         }
     } catch (e) { /* ignore */ }
 
-    const selection = window.getSelection();
-    const rawSelectedText = selection ? selection.toString() : '';
-    const selectedText = rawSelectedText.trim();
-    const isSelectionCollapsed = !selection || selection.isCollapsed;
+    const selectedText = getSelectedText();
+    const isSelectionCollapsed = !window.getSelection() || window.getSelection().isCollapsed;
 
     const hasValidText = !isSelectionCollapsed && selectedText.length >= 2 && /[\w\u4e00-\u9fff]/.test(selectedText);
 
@@ -891,7 +964,7 @@ document.addEventListener('mouseup', async function (event) {
 
     selectionStableTimer = setTimeout(() => {
         try {
-            const cur = (window.getSelection() ? window.getSelection().toString() : '').trim();
+            const cur = getSelectedText();
             if (cur !== lastSelectionSnapshot) return; // 选区已变，放弃
 
             // 自动翻译速率限制：仅针对自动展开逻辑
@@ -913,6 +986,8 @@ document.addEventListener('mouseup', async function (event) {
 
 document.addEventListener('mousedown', function (event) {
     pointerDownInsideTooltip = !!(event.target && event.target.closest && event.target.closest('#etranslate-tooltip'));
+    // 记录 mousedown 位置，用于容错检查
+    lastMousedownPosition = { x: event.pageX, y: event.pageY, time: performance.now() };
     // If it's a right-click (button === 2), do not remove the tooltip or clear the selection,
     // so native context menu / copy will work as expected. Only remove on left-clicks outside the tooltip.
     if (event.button === 2) {
@@ -933,7 +1008,13 @@ document.addEventListener('keydown', function (event) {
     }
 });
 
-// Handle messages from background (context menu actions)
+// 页面卸载时清理
+window.addEventListener('beforeunload', () => {
+    removeTooltip({ clearSelection: false });
+    if (selectionStableTimer) {
+        clearTimeout(selectionStableTimer);
+    }
+});
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
         if (!msg || msg.action !== 'etr_copy') return;
