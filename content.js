@@ -184,11 +184,12 @@ function createTooltip(selectedText, position, isExpanded = false) {
     const icon = document.createElement('div');
     icon.id = 'etranslate-icon';
     icon.textContent = '译'; // 或者用 SVG 图标
+    // 半透明图标，尽量不遮挡选中文本，同时保持可点击
     icon.style.cssText = `
         width: 32px;
         height: 32px;
-        background: #4a90e2;
-        color: white;
+        background: hsla(212, 72%, 59%, 0.5); /* 半透明背景 */
+        color: rgba(255, 255, 255, 0.7);
         border-radius: 50%;
         display: flex;
         align-items: center;
@@ -196,9 +197,11 @@ function createTooltip(selectedText, position, isExpanded = false) {
         font-size: 16px;
         font-weight: bold;
         cursor: pointer;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        box-shadow: 0 4px 12px rgba(0,0,0,0.25);
         user-select: none;
-        transition: transform 0.2s ease;
+        transition: transform 0.2s ease, opacity 0.15s ease;
+        opacity: 0.95;
+        border: 1px solid rgba(255,255,255,0.06);
     `;
     // ensure only the interactive children receive pointer events; container stays inert
     icon.style.pointerEvents = 'auto';
@@ -349,6 +352,54 @@ function createTooltip(selectedText, position, isExpanded = false) {
         if (left > maxLeft) left = maxLeft;
         if (top < minTop) top = minTop;
         if (top > maxTop) top = maxTop;
+
+        // 如果当前页面存在选区，尽量避免把 icon 放在选区上方，尝试放到选区的右/左/上/下
+        try {
+            const sel = window.getSelection();
+            if (sel && sel.rangeCount > 0) {
+                const r = sel.getRangeAt(0);
+                const cr = r.getBoundingClientRect();
+                if (cr && (cr.width || cr.height)) {
+                    const selRect = {
+                        left: cr.left + sx,
+                        top: cr.top + sy,
+                        right: cr.right + sx,
+                        bottom: cr.bottom + sy,
+                        width: cr.width,
+                        height: cr.height
+                    };
+                    const iconRect = { left, top, right: left + iconHalf * 2, bottom: top + iconHalf * 2 };
+                    const overlap = !(iconRect.right < selRect.left || iconRect.left > selRect.right || iconRect.bottom < selRect.top || iconRect.top > selRect.bottom);
+                    if (overlap) {
+                        const gap = 8;
+                        // 优先放在右侧
+                        if (selRect.right + gap + iconHalf * 2 <= sx + vw - 10) {
+                            left = selRect.right + gap;
+                            top = Math.min(Math.max(selRect.top, sy + 8), sy + vh - iconHalf * 2 - 8);
+                        }
+                        // 否则左侧
+                        else if (selRect.left - gap - iconHalf * 2 >= sx + 8) {
+                            left = selRect.left - gap - iconHalf * 2;
+                            top = Math.min(Math.max(selRect.top, sy + 8), sy + vh - iconHalf * 2 - 8);
+                        }
+                        // 否则上方
+                        else if (selRect.top - gap - iconHalf * 2 >= sy + 8) {
+                            top = selRect.top - gap - iconHalf * 2;
+                            left = Math.min(Math.max(selRect.left, sx + 8), sx + vw - iconHalf * 2 - 8);
+                        }
+                        // 否则下方
+                        else if (selRect.bottom + gap + iconHalf * 2 <= sy + vh - 8) {
+                            top = selRect.bottom + gap;
+                            left = Math.min(Math.max(selRect.left, sx + 8), sx + vw - iconHalf * 2 - 8);
+                        }
+
+                        // 最后再 clamp 一遍
+                        left = Math.max(sx + 8, Math.min(left, sx + vw - iconHalf * 2 - 8));
+                        top = Math.max(sy + 8, Math.min(top, sy + vh - iconHalf * 2 - 8));
+                    }
+                }
+            }
+        } catch (e) { /* ignore */ }
 
         tooltip.style.left = left + 'px';
         tooltip.style.top = top + 'px';
