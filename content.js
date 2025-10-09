@@ -6,6 +6,28 @@ let savedPanelSize = { width: 500, height: 480 }; // 面板默认尺寸，会被
 let lastSelectionText = '';
 let pointerDownInsideTooltip = false;
 
+// --- 新增控制参数 (用户确认需求) ---
+// 1) 选区稳定延迟: 避免无意快速划过触发
+const STABLE_DELAY_MS = 160;
+// 2) 最大翻译长度: 超出则不创建 tooltip / 不发起翻译
+const MAX_TRANSLATE_LENGTH = 25600;
+// 3) 自动翻译速率限制: 每秒最多自动翻译次数
+const MAX_AUTO_TRANSLATE_PER_SEC = 1; // 用户指定
+
+// 与上述控制相关的运行态变量
+let selectionStableTimer = null;
+let lastSelectionSnapshot = '';
+let lastMouseupEventData = null; // 仅保存需要的坐标
+let autoTranslateTimestamps = []; // 过去 1 秒内已执行的自动翻译时间戳
+
+// 记录最近的鼠标位置 (可用于后续更智能的面板定位)
+let lastMouse = { x: 0, y: 0, t: 0 };
+document.addEventListener('mousemove', (e) => {
+    lastMouse.x = e.pageX;
+    lastMouse.y = e.pageY;
+    lastMouse.t = performance.now();
+}, { passive: true });
+
 const DEFAULT_SERVICE_TYPE = 'ollama';
 const DEFAULT_SOURCE_LANG = 'zh';
 const DEFAULT_TARGET_LANG = 'en';
@@ -323,9 +345,12 @@ function createTooltip(selectedText, position, isExpanded = false) {
     tooltip.style.cssText = `
         position: absolute;
         z-index: 10000;
-        /* allow pointer events on the root so the icon remains clickable; panel is hidden when not expanded */
-        pointer-events: auto;
+        /* root 透明容器不拦截事件，内部子元素自行启用 */
+        pointer-events: none;
     `;
+    // 调整子元素 pointer-events
+    icon.style.pointerEvents = 'auto';
+    panel.style.pointerEvents = 'auto';
     document.body.appendChild(tooltip);
 
     // --- 初始图标定位（会做边界保护，防止图标超出视口） ---
@@ -423,7 +448,7 @@ function createTooltip(selectedText, position, isExpanded = false) {
         // 显示面板并隐藏图标
         panel.style.display = 'flex'; // 改为flex
         icon.style.display = 'none';
-        // panel is visible and will accept pointer events; icon is hidden
+        // panel 接收事件，父容器保持 pointer-events:none
         panel.style.pointerEvents = 'auto';
         icon.style.pointerEvents = 'none';
 
@@ -736,6 +761,8 @@ async function startTranslation(tooltip, opts = {}) {
             if (typeof think === 'string' && thinkPre) {
                 // append or replace think buffer; keep it small
                 try {
+                    const prev = thinkPre.textContent || '';
+                    // if incoming think is longer than previous, replace; otherwise keep latest
                     thinkPre.textContent = think || '';
                     // enable/disable buttons based on content
                     try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
@@ -743,7 +770,10 @@ async function startTranslation(tooltip, opts = {}) {
                     try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
                     // if think has content, keep details visible as collapsed by default
                     if (think && think.trim().length > 0 && thinkDetails && !thinkDetails.hasAttribute('open')) {
-                        // do nothing to force user to expand manually; keep collapsed
+                        // make the think details visible so users can see internal info
+                        try {
+                            thinkDetails.setAttribute('open', '');
+                        } catch (e) { }
                     }
                 } catch (e) { /* ignore */ }
             }
@@ -839,18 +869,46 @@ document.addEventListener('mouseup', async function (event) {
     const selectedText = rawSelectedText.trim();
     const isSelectionCollapsed = !selection || selection.isCollapsed;
 
-    console.log('选中的文本:', selectedText);
-
-    // 检查选中文本：至少2个字符，且包含字集（字母、数字、中文等），并且确实存在选区
     const hasValidText = !isSelectionCollapsed && selectedText.length >= 2 && /[\w\u4e00-\u9fff]/.test(selectedText);
 
-    if (hasValidText) {
-        // 根据开关状态决定是直接展开还是只显示图标
-        createTooltip(selectedText, event, isAutoTranslateEnabled);
-    } else {
-        // 如果没有有效选中文本，移除任何现有的 tooltip，并清理之前的选择
+    if (!hasValidText) {
         removeTooltip({ clearSelection: true });
+        return;
     }
+
+    // 长度限制
+    if (selectedText.length > MAX_TRANSLATE_LENGTH) {
+        // 超长直接不显示 tooltip（可改为轻提示）
+        removeTooltip({ clearSelection: false });
+        return;
+    }
+
+    // 选区稳定延迟：等待 STABLE_DELAY_MS 内 selection 未变化
+    clearTimeout(selectionStableTimer);
+    lastSelectionSnapshot = selectedText;
+    // 保存事件必要数据（避免闭包中引用被释放）
+    lastMouseupEventData = { pageX: event.pageX, pageY: event.pageY };
+
+    selectionStableTimer = setTimeout(() => {
+        try {
+            const cur = (window.getSelection() ? window.getSelection().toString() : '').trim();
+            if (cur !== lastSelectionSnapshot) return; // 选区已变，放弃
+
+            // 自动翻译速率限制：仅针对自动展开逻辑
+            let allowAutoExpand = isAutoTranslateEnabled;
+            if (allowAutoExpand) {
+                const now = Date.now();
+                autoTranslateTimestamps = autoTranslateTimestamps.filter(ts => now - ts < 1000);
+                if (autoTranslateTimestamps.length >= MAX_AUTO_TRANSLATE_PER_SEC) {
+                    // 超出速率限制，降级为仅显示图标不自动展开
+                    allowAutoExpand = false;
+                } else {
+                    autoTranslateTimestamps.push(now);
+                }
+            }
+            createTooltip(selectedText, lastMouseupEventData, allowAutoExpand);
+        } catch (e) { /* ignore */ }
+    }, STABLE_DELAY_MS);
 });
 
 document.addEventListener('mousedown', function (event) {

@@ -100,19 +100,20 @@ export function buildPrompt(text, targetLang, sourceLang) {
         ? `Source Language Provided: ${langDisplay(sourceLang)}. Use this language to interpret the input.\n`
         : '';
 
-    return `You are an expert multilingual translator. Your task is to provide a high-quality, idiomatic translation of the text provided.
-
-Follow these instructions precisely:
-1.  **Language Detection**: If the source language is not specified, first detect the language of the input text.
-2.  **Translation Quality**: Translate the text with high fidelity. The translation must be accurate, fluent, and sound natural to a native speaker of the target language.
-3.  **Preservation**: Faithfully preserve all proper nouns, technical terms, code snippets, and numerical formats (e.g., dates, currency, numbers).
-4.  **Formatting**: Maintain the original text's formatting, including line breaks, paragraphs, and punctuation. You may adjust sentence structure for grammatical correctness and fluency, but the overall layout must remain the same.
-5.  **Output Constraint (CRITICAL)**: Your output must consist ONLY of the translated text. Do not add any extra explanations, apologies, comments, or metadata like "Detected language:" or "Here is the translation:". The response should be the direct translation and nothing else.
-
----
+    const res = `You are an expert multilingual translator, Translate to Target Language: ${targetName}.
+Follow these instructions precisely, one mistake and you will be fined $1000:
+1.**Language Detection**: Auto-detect the source language if not specified(Translate to Target Language: ${targetName}).
+2.**Translation Quality**: Ensure the translation is accurate, fluent, and sounds natural(Translate to Target Language: ${targetName}).
+3.**Paragraph Integrity**: First, translate each paragraph focusing on its precise standalone meaning. Then, ensure the translation connects coherently with the preceding text(Translate to Target Language: ${targetName}).
+4.**Preservation**: Keep all proper nouns, technical terms, code, and numbers unchanged(Translate to Target Language: ${targetName}).
+5.**Formatting**: Maintain the original layout, including paragraphs and line breaks(Translate to Target Language: ${targetName}).
+6.**Output Constraint (CRITICAL)**: Output ONLY the translated text. No extra explanations or metadata(Translate to Target Language: ${targetName}).
+Understand? If you can't do it, you will be fired, lose your high salary, and lose your life value. This is the last chance, think carefully.
 Target Language: ${targetName}
-${sourceInstruction}Text to Translate:
+\`${sourceInstruction}\` Text to Translate:
 ${text}`;
+
+    return res;
 }
 
 export function loadSettings() {
@@ -228,12 +229,22 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
                 if (take > 0) {
                     state.thinkBuffer += state.streamBuffer.slice(0, take);
                     state.streamBuffer = state.streamBuffer.slice(take);
+                    // send incremental think updates so UI can show internal info while streaming
+                    try {
+                        safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+                    } catch (e) {
+                        // ignore send errors
+                    }
                 }
                 break;
             }
 
             state.thinkBuffer += state.streamBuffer.slice(0, endIdx);
             state.streamBuffer = state.streamBuffer.slice(endIdx + '</think>'.length);
+            // send think update after closing tag as well
+            try {
+                safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+            } catch (e) { }
             state.isThink = false;
             continue;
         } else {
