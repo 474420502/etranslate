@@ -366,7 +366,7 @@ document.addEventListener('DOMContentLoaded', () => {
         top_k: { min: 1, integer: true },
         top_p: { min: 0, max: 1, integer: false },
         num_ctx: { min: 1, integer: true },
-        num_predict: { min: 1, integer: true }
+        num_predict: { min: 512, integer: true }
     };
 
     const normalizeNumber = (value, fallback, rules = {}) => {

@@ -10,7 +10,8 @@ import {
     createStreamState,
     processStreamChunk,
     handleStreamResponse,
-    handleStreamResponseByFormat
+    handleStreamResponseByFormat,
+    computeAdaptiveNumPredict
 } from './fixed.js';
 
 const SIDE_PANEL_PATH = 'panel.html';
@@ -191,6 +192,14 @@ chrome.runtime.onConnect.addListener((port) => {
         const requestTarget = msg.targetLang || settings.targetLang;
         const requestSource = msg.sourceLang || settings.sourceLang;
         const prompt = buildPrompt(incomingText, requestTarget, requestSource);
+
+        const baseNumPredict = Number.isFinite(settings.num_predict) ? Math.round(settings.num_predict) : undefined;
+        const dynamicNumPredict = computeAdaptiveNumPredict({
+            originalText: incomingText,
+            baseNumPredict,
+            numCtx: settings.num_ctx
+        });
+        settings.num_predict = dynamicNumPredict;
 
         // 使用新的解析函数
         const apiUrl = resolveFetchUrl({ ...settings, serviceType });

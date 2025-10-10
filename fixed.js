@@ -13,7 +13,7 @@ export const DEFAULT_OLLAMA_SETTINGS = {
     extraHeaders: '',
     temperature: 0.90,
     top_k: 128,
-    top_p: 0.3,
+    top_p: 0.7,
     num_ctx: 32768,
     num_predict: 12800
 };
@@ -26,10 +26,46 @@ export const DEFAULT_OPENAI_SETTINGS = {
     extraHeaders: '',
     temperature: 0.90,
     top_k: 128,
-    top_p: 0.3,
+    top_p: 0.7,
     num_ctx: 32768,
     num_predict: 12800
 };
+
+export const MIN_NUM_PREDICT = 512;
+
+export function estimateTokenCount(text) {
+    if (!text) return 0;
+    const normalized = String(text).replace(/\s+/g, ' ').trim();
+    if (!normalized) return 0;
+    const asciiMatches = normalized.match(/[\x00-\x7F]/g);
+    const asciiCount = asciiMatches ? asciiMatches.length : 0;
+    const nonAsciiCount = normalized.length - asciiCount;
+    const asciiTokens = asciiCount / 4; // 粗略估计: 4 个 ASCII 字符约等于 1 token
+    const nonAsciiTokens = nonAsciiCount * 1.05; // 汉字或其他非 ASCII 字符通常接近 1 token
+    return Math.max(1, Math.ceil(asciiTokens + nonAsciiTokens));
+}
+
+export function computeAdaptiveNumPredict({
+    originalText,
+    baseNumPredict,
+    numCtx
+} = {}) {
+    const tokenCount = estimateTokenCount(originalText);
+    const baseCap = Number.isFinite(baseNumPredict) ? Math.max(MIN_NUM_PREDICT, Math.round(baseNumPredict)) : Infinity;
+
+    let desired = Math.max(MIN_NUM_PREDICT, Math.ceil(tokenCount * 1.35));
+
+    if (Number.isFinite(numCtx) && numCtx > 0) {
+        const bufferedPromptTokens = Math.ceil(tokenCount * 1.1) + 128;
+        const available = Math.max(MIN_NUM_PREDICT, numCtx - bufferedPromptTokens);
+        const ctxCap = Math.max(MIN_NUM_PREDICT, Math.min(available, numCtx - 64));
+        desired = Math.min(desired, ctxCap);
+    }
+
+    desired = Math.min(desired, baseCap);
+
+    return Math.max(MIN_NUM_PREDICT, Math.round(desired));
+}
 
 export const DEFAULT_SETTINGS = {
     model: DEFAULT_OLLAMA_SETTINGS.model,
@@ -183,28 +219,6 @@ export function resolveFetchUrl(settings) {
     }
 }
 
-// export function buildPrompt(text, targetLang, sourceLang) {
-//     const langDisplay = (lang) => {
-//         if (!lang) return 'the target language';
-//         if (lang === 'zh' || lang === 'zh-CN') return 'Simplified Chinese';
-//         if (lang === 'zh-TW' || lang === 'zh-Hant') return 'Traditional Chinese';
-//         if (lang === 'en') return 'English';
-//         if (lang === 'ja') return 'Japanese';
-//         return lang;
-//     };
-
-//     const targetName = langDisplay(targetLang);
-//     const res = `1. Translator
-// 2. Identify the input language
-// 3. Only output the translated text
-// 4. Pay attention to the format
-// 5. Translate to Target Language: ${targetName}
-// 6. Source text:
-// ${text}`;
-
-//     return res;
-// }
-
 export function buildPrompt(text, targetLang, sourceLang) {
     const langDisplay = (lang) => {
         if (!lang) return 'the target language';
@@ -216,29 +230,49 @@ export function buildPrompt(text, targetLang, sourceLang) {
     };
 
     const targetName = langDisplay(targetLang);
-
-    const res = `You are an expert translator.
-
-Return only a single JSON object and nothing else. The JSON must follow this template:
-[
-    { "tr_content": "...", "score": 0 },
-    { "tr_content": "...", "score": 0 },
-    { "tr_content": "...", "score": 0 }
-]
-
-
-Instructions:
-- Identify the input language automatically.
-- Provide exactly three distinct translation options inside the "translations" array, preserving the original meaning and order of ideas.
-- For each option, set "tr_content" to the translation text in the target language and "score" to an integer between 0 and 100 reflecting accuracy and fluency.
-- "score" should reflect both accuracy and fluency.
-Target Language: ${targetName}
-
+    const res = `Translator is a professional translator.
+    Identify the input language automatically.Only output the translated text.
+    Translate to Target Language Perfectly: ${targetName}
 Source text:
 ${text}`;
 
     return res;
 }
+
+// export function buildPrompt(text, targetLang, sourceLang) {
+//     const langDisplay = (lang) => {
+//         if (!lang) return 'the target language';
+//         if (lang === 'zh' || lang === 'zh-CN') return 'Simplified Chinese';
+//         if (lang === 'zh-TW' || lang === 'zh-Hant') return 'Traditional Chinese';
+//         if (lang === 'en') return 'English';
+//         if (lang === 'ja') return 'Japanese';
+//         return lang;
+//     };
+
+//     const targetName = langDisplay(targetLang);
+
+//     const res = `You are an expert translator.
+
+// Return only a single JSON object and nothing else. The JSON must follow this template:
+// [
+//     { "tr_content": "...", "score": 0 },
+//     { "tr_content": "...", "score": 0 },
+//     { "tr_content": "...", "score": 0 }
+// ]
+
+
+// Instructions:
+// - Identify the input language automatically.
+// - Provide exactly three distinct translation options inside the "translations" array, preserving the original meaning and order of ideas.
+// - For each option, set "tr_content" to the translation text in the target language and "score" to an integer between 0 and 100 reflecting accuracy and fluency.
+// - "score" should reflect both accuracy and fluency.
+// Target Language: ${targetName}
+
+// Source text:
+// ${text}`;
+
+//     return res;
+// }
 
 export async function loadSettings() {
     const keys = [
@@ -352,10 +386,10 @@ export async function loadSettings() {
     if (result.num_predict !== undefined) {
         if (serviceType === 'openai') {
             const val = propagateNumeric(result.num_predict, openaiSettings.num_predict);
-            openaiSettings.num_predict = Math.max(1, Math.round(val));
+            openaiSettings.num_predict = Math.max(MIN_NUM_PREDICT, Math.round(val));
         } else {
             const val = propagateNumeric(result.num_predict, ollamaSettings.num_predict);
-            ollamaSettings.num_predict = Math.max(1, Math.round(val));
+            ollamaSettings.num_predict = Math.max(MIN_NUM_PREDICT, Math.round(val));
         }
     }
 
