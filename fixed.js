@@ -32,6 +32,90 @@ export const DEFAULT_SETTINGS = {
     requestTemplate: DEFAULT_OPENAI_SETTINGS.requestTemplate
 };
 
+const extensionAPI = (() => {
+    if (typeof chrome !== 'undefined' && chrome) return chrome;
+    if (typeof browser !== 'undefined' && browser) return browser;
+    return null;
+})();
+
+const STORAGE_FALLBACK_PREFIX = 'etranslate:settings:';
+
+function getStorageArea(preferred = 'sync') {
+    if (!extensionAPI || !extensionAPI.storage) return null;
+    if (preferred && extensionAPI.storage[preferred] && typeof extensionAPI.storage[preferred].get === 'function') {
+        return extensionAPI.storage[preferred];
+    }
+    if (extensionAPI.storage.local && typeof extensionAPI.storage.local.get === 'function') {
+        return extensionAPI.storage.local;
+    }
+    return null;
+}
+
+function readFromLocalFallback(keys) {
+    const output = {};
+    if (typeof localStorage === 'undefined') {
+        if (Array.isArray(keys)) {
+            keys.forEach((key) => { output[key] = undefined; });
+        } else if (typeof keys === 'object' && keys !== null) {
+            Object.keys(keys).forEach((key) => { output[key] = keys[key]; });
+        }
+        return output;
+    }
+
+    const readKey = (key, defaultValue) => {
+        try {
+            const raw = localStorage.getItem(STORAGE_FALLBACK_PREFIX + key);
+            if (raw == null) return defaultValue;
+            try {
+                return JSON.parse(raw);
+            } catch (e) {
+                return raw;
+            }
+        } catch (e) {
+            console.warn('读取本地备用存储失败:', key, e);
+            return defaultValue;
+        }
+    };
+
+    if (Array.isArray(keys)) {
+        keys.forEach((key) => {
+            output[key] = readKey(key, undefined);
+        });
+    } else if (typeof keys === 'string') {
+        output[keys] = readKey(keys, undefined);
+    } else if (keys && typeof keys === 'object') {
+        Object.entries(keys).forEach(([key, defaultValue]) => {
+            output[key] = readKey(key, defaultValue);
+        });
+    }
+
+    return output;
+}
+
+function safeStorageGet(keys) {
+    return new Promise((resolve) => {
+        const area = getStorageArea('sync');
+        if (area) {
+            try {
+                area.get(keys, (result) => {
+                    const lastErr = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
+                    if (lastErr) {
+                        console.warn('chrome.storage 读取失败，使用备用存储:', lastErr);
+                        resolve(readFromLocalFallback(keys));
+                        return;
+                    }
+                    resolve(result || {});
+                });
+                return;
+            } catch (err) {
+                console.warn('chrome.storage 读取异常，使用备用存储:', err);
+            }
+        }
+
+        resolve(readFromLocalFallback(keys));
+    });
+}
+
 export function sanitizeBaseUrl(url) {
     try {
         const trimmed = (url || '').trim();
@@ -95,96 +179,97 @@ export function buildPrompt(text, targetLang, sourceLang) {
     };
 
     const targetName = langDisplay(targetLang);
-    // 更新 sourceInstruction 为英文
+    // make prompt style consistent with dataset examples
+    // when sourceLang is not provided or is 'auto' ask the model to identify the language
     const sourceInstruction = (sourceLang && sourceLang !== 'auto')
-        ? `Source Language Provided: ${langDisplay(sourceLang)}. Use this language to interpret the input.\n`
-        : '';
-    const res = `You are an expert multilingual translator, Translate to Target Language: ${targetName}.
-${sourceInstruction} 
-Text to Translate, only output the translated text, do not explain or add extra information:
+        ? `Source Language Provided: ${langDisplay(sourceLang)}.`
+        : `Source Language Provided: Identify the language.`;
+
+    const res = `You are an expert multilingual translator. Translate to Target Language: ${targetName}.
+${sourceInstruction}
+
+Text to translate — identify the input language and output the translated text only, do not explain or add extra information:
 ${text}`;
 
     return res;
 }
 
-export function loadSettings() {
-    return new Promise((resolve) => {
-        const keys = [
-            'serviceType',
-            'sourceLang',
-            'targetLang',
-            'ollamaSettings',
-            'openaiSettings',
-            'model',
-            'apiEndpoint',
-            'apiKey',
-            'requestTemplate',
-            'extraHeaders'
-        ];
+export async function loadSettings() {
+    const keys = [
+        'serviceType',
+        'sourceLang',
+        'targetLang',
+        'ollamaSettings',
+        'openaiSettings',
+        'model',
+        'apiEndpoint',
+        'apiKey',
+        'requestTemplate',
+        'extraHeaders'
+    ];
 
-        chrome.storage.sync.get(keys, (result) => {
-            const rawType = typeof result.serviceType === 'string' ? result.serviceType.toLowerCase() : DEFAULT_COMMON_SETTINGS.serviceType;
-            const serviceType = (rawType === 'openai' || rawType === 'openapi') ? 'openai' : 'ollama';
+    const result = await safeStorageGet(keys);
 
-            const storedOllama = (result.ollamaSettings && typeof result.ollamaSettings === 'object') ? result.ollamaSettings : {};
-            const storedOpenai = (result.openaiSettings && typeof result.openaiSettings === 'object') ? result.openaiSettings : {};
+    const rawType = typeof result.serviceType === 'string' ? result.serviceType.toLowerCase() : DEFAULT_COMMON_SETTINGS.serviceType;
+    const serviceType = (rawType === 'openai' || rawType === 'openapi') ? 'openai' : 'ollama';
 
-            const ollamaSettings = Object.assign({}, DEFAULT_OLLAMA_SETTINGS, storedOllama);
-            const openaiSettings = Object.assign({}, DEFAULT_OPENAI_SETTINGS, storedOpenai);
+    const storedOllama = (result.ollamaSettings && typeof result.ollamaSettings === 'object') ? result.ollamaSettings : {};
+    const storedOpenai = (result.openaiSettings && typeof result.openaiSettings === 'object') ? result.openaiSettings : {};
 
-            if (result.model) {
-                if (serviceType === 'openai') {
-                    openaiSettings.model = result.model;
-                } else {
-                    ollamaSettings.model = result.model;
-                }
-            }
+    const ollamaSettings = Object.assign({}, DEFAULT_OLLAMA_SETTINGS, storedOllama);
+    const openaiSettings = Object.assign({}, DEFAULT_OPENAI_SETTINGS, storedOpenai);
 
-            if (result.apiEndpoint) {
-                if (serviceType === 'openai') {
-                    openaiSettings.apiEndpoint = result.apiEndpoint;
-                } else {
-                    ollamaSettings.apiEndpoint = result.apiEndpoint;
-                }
-            }
+    if (result.model) {
+        if (serviceType === 'openai') {
+            openaiSettings.model = result.model;
+        } else {
+            ollamaSettings.model = result.model;
+        }
+    }
 
-            if (result.apiKey) {
-                openaiSettings.apiKey = result.apiKey;
-            }
+    if (result.apiEndpoint) {
+        if (serviceType === 'openai') {
+            openaiSettings.apiEndpoint = result.apiEndpoint;
+        } else {
+            ollamaSettings.apiEndpoint = result.apiEndpoint;
+        }
+    }
 
-            if (result.requestTemplate) {
-                if (serviceType === 'openai') {
-                    openaiSettings.requestTemplate = result.requestTemplate;
-                } else {
-                    ollamaSettings.requestTemplate = result.requestTemplate;
-                }
-            }
+    if (result.apiKey) {
+        openaiSettings.apiKey = result.apiKey;
+    }
 
-            if (result.extraHeaders) {
-                if (!openaiSettings.extraHeaders) {
-                    openaiSettings.extraHeaders = result.extraHeaders;
-                }
-                if (serviceType === 'ollama' && !ollamaSettings.extraHeaders) {
-                    ollamaSettings.extraHeaders = result.extraHeaders;
-                }
-            }
+    if (result.requestTemplate) {
+        if (serviceType === 'openai') {
+            openaiSettings.requestTemplate = result.requestTemplate;
+        } else {
+            ollamaSettings.requestTemplate = result.requestTemplate;
+        }
+    }
 
-            const activeSettings = serviceType === 'openai' ? openaiSettings : ollamaSettings;
+    if (result.extraHeaders) {
+        if (!openaiSettings.extraHeaders) {
+            openaiSettings.extraHeaders = result.extraHeaders;
+        }
+        if (serviceType === 'ollama' && !ollamaSettings.extraHeaders) {
+            ollamaSettings.extraHeaders = result.extraHeaders;
+        }
+    }
 
-            resolve({
-                serviceType,
-                sourceLang: result.sourceLang || DEFAULT_COMMON_SETTINGS.sourceLang,
-                targetLang: result.targetLang || DEFAULT_COMMON_SETTINGS.targetLang,
-                model: activeSettings.model || DEFAULT_OLLAMA_SETTINGS.model,
-                apiEndpoint: activeSettings.apiEndpoint || (serviceType === 'openai' ? DEFAULT_OPENAI_SETTINGS.apiEndpoint : DEFAULT_OLLAMA_SETTINGS.apiEndpoint),
-                apiKey: activeSettings.apiKey || '',
-                requestTemplate: activeSettings.requestTemplate || '',
-                extraHeaders: activeSettings.extraHeaders || '',
-                ollamaSettings,
-                openaiSettings
-            });
-        });
-    });
+    const activeSettings = serviceType === 'openai' ? openaiSettings : ollamaSettings;
+
+    return {
+        serviceType,
+        sourceLang: result.sourceLang || DEFAULT_COMMON_SETTINGS.sourceLang,
+        targetLang: result.targetLang || DEFAULT_COMMON_SETTINGS.targetLang,
+        model: activeSettings.model || DEFAULT_OLLAMA_SETTINGS.model,
+        apiEndpoint: activeSettings.apiEndpoint || (serviceType === 'openai' ? DEFAULT_OPENAI_SETTINGS.apiEndpoint : DEFAULT_OLLAMA_SETTINGS.apiEndpoint),
+        apiKey: activeSettings.apiKey || '',
+        requestTemplate: activeSettings.requestTemplate || '',
+        extraHeaders: activeSettings.extraHeaders || '',
+        ollamaSettings,
+        openaiSettings
+    };
 }
 
 export function safePostMessage(port, payload, isDisconnected) {

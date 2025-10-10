@@ -90,6 +90,23 @@ const STORAGE_KEYS = [
     'extraHeaders'
 ];
 
+const extensionAPI = (() => {
+    if (typeof chrome !== 'undefined' && chrome) return chrome;
+    if (typeof browser !== 'undefined' && browser) return browser;
+    return null;
+})();
+
+function resolveStorageArea(preferred = 'sync') {
+    if (!extensionAPI || !extensionAPI.storage) return null;
+    if (preferred && extensionAPI.storage[preferred] && typeof extensionAPI.storage[preferred].get === 'function') {
+        return extensionAPI.storage[preferred];
+    }
+    if (extensionAPI.storage.local && typeof extensionAPI.storage.local.get === 'function') {
+        return extensionAPI.storage.local;
+    }
+    return null;
+}
+
 const deriveSettingsFromStorage = (raw = {}) => {
     const rawType = typeof raw.serviceType === 'string' ? raw.serviceType.toLowerCase() : DEFAULT_SERVICE_TYPE;
     const serviceType = (rawType === 'openai' || rawType === 'openapi') ? 'openai' : 'ollama';
@@ -152,62 +169,104 @@ const deriveSettingsFromStorage = (raw = {}) => {
 // 安全的存储包装，支持 chrome.storage (sync/local) 并在非扩展环境回退到 localStorage
 const STORAGE_PREFIX = 'etranslate:';
 function storageGet(area, keys, callback) {
-    try {
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage[area] && typeof chrome.storage[area].get === 'function') {
-            try {
-                chrome.storage[area].get(keys, callback);
-                return;
-            } catch (e) {
-                console.warn('chrome.storage.' + area + '.get 出错，回退到 localStorage:', e);
-            }
+    const storageArea = resolveStorageArea(area);
+    if (storageArea) {
+        try {
+            storageArea.get(keys, (res) => {
+                const lastError = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
+                if (lastError) {
+                    console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.get 出错，回退到 localStorage:', lastError);
+                    storageGetFallback(keys, callback);
+                    return;
+                }
+                callback(res || {});
+            });
+            return;
+        } catch (err) {
+            console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.get 异常，回退到 localStorage:', err);
         }
-    } catch (e) { /* ignore */ }
+    }
 
-    // fallback: read from localStorage
+    storageGetFallback(keys, callback);
+}
+
+function storageSet(area, obj, callback) {
+    const storageArea = resolveStorageArea(area);
+    if (storageArea) {
+        try {
+            storageArea.set(obj, () => {
+                const lastError = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
+                if (lastError) {
+                    console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.set 出错，回退到 localStorage:', lastError);
+                    storageSetFallback(obj, callback);
+                    return;
+                }
+                if (typeof callback === 'function') callback();
+            });
+            return;
+        } catch (err) {
+            console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.set 异常，回退到 localStorage:', err);
+        }
+    }
+
+    storageSetFallback(obj, callback);
+}
+
+function storageGetFallback(keys, callback) {
     try {
         const result = {};
-        if (Array.isArray(keys)) {
-            keys.forEach(k => {
-                const raw = localStorage.getItem(STORAGE_PREFIX + k);
-                try { result[k] = raw ? JSON.parse(raw) : undefined; } catch (e) { result[k] = raw; }
-            });
-        } else if (typeof keys === 'string') {
-            const raw = localStorage.getItem(STORAGE_PREFIX + keys);
-            try { result[keys] = raw ? JSON.parse(raw) : undefined; } catch (e) { result[keys] = raw; }
-        } else if (typeof keys === 'object' && keys !== null) {
-            // keys is an object of defaults - return that merged with stored values
-            Object.keys(keys).forEach(k => {
-                const raw = localStorage.getItem(STORAGE_PREFIX + k);
-                try { result[k] = raw ? JSON.parse(raw) : keys[k]; } catch (e) { result[k] = raw || keys[k]; }
-            });
+        if (typeof localStorage === 'undefined') {
+            if (Array.isArray(keys)) {
+                keys.forEach((key) => { result[key] = undefined; });
+            } else if (typeof keys === 'object' && keys !== null) {
+                Object.keys(keys).forEach((key) => { result[key] = keys[key]; });
+            } else if (typeof keys === 'string') {
+                result[keys] = undefined;
+            }
+            setTimeout(() => callback(result), 0);
+            return;
         }
+
+        const readKey = (key, defaultValue) => {
+            try {
+                const raw = localStorage.getItem(STORAGE_PREFIX + key);
+                if (raw == null) return defaultValue;
+                try { return JSON.parse(raw); } catch (e) { return raw; }
+            } catch (err) {
+                console.warn('localStorage 读取键失败:', key, err);
+                return defaultValue;
+            }
+        };
+
+        if (Array.isArray(keys)) {
+            keys.forEach((key) => { result[key] = readKey(key, undefined); });
+        } else if (typeof keys === 'string') {
+            result[keys] = readKey(keys, undefined);
+        } else if (keys && typeof keys === 'object') {
+            Object.keys(keys).forEach((key) => { result[key] = readKey(key, keys[key]); });
+        }
+
         setTimeout(() => callback(result), 0);
-    } catch (e) {
-        console.warn('localStorage 回退读取失败:', e);
+    } catch (err) {
+        console.warn('localStorage 回退读取失败:', err);
         setTimeout(() => callback({}), 0);
     }
 }
 
-function storageSet(area, obj, callback) {
+function storageSetFallback(obj, callback) {
     try {
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage[area] && typeof chrome.storage[area].set === 'function') {
-            try {
-                chrome.storage[area].set(obj, () => { if (typeof callback === 'function') callback(); });
-                return;
-            } catch (e) {
-                console.warn('chrome.storage.' + area + '.set 出错，回退到 localStorage:', e);
-            }
+        if (typeof localStorage !== 'undefined') {
+            Object.keys(obj).forEach((key) => {
+                try {
+                    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(obj[key]));
+                } catch (err) {
+                    localStorage.setItem(STORAGE_PREFIX + key, String(obj[key]));
+                }
+            });
         }
-    } catch (e) { /* ignore */ }
-
-    // fallback: write to localStorage
-    try {
-        Object.keys(obj).forEach(k => {
-            try { localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(obj[k])); } catch (e) { localStorage.setItem(STORAGE_PREFIX + k, String(obj[k])); }
-        });
-        if (typeof callback === 'function') setTimeout(callback, 0);
-    } catch (e) {
-        console.warn('localStorage 回退写入失败:', e);
+    } catch (err) {
+        console.warn('localStorage 回退写入失败:', err);
+    } finally {
         if (typeof callback === 'function') setTimeout(callback, 0);
     }
 }
@@ -303,24 +362,25 @@ const savePanelPosDebounced = debounce((pos) => {
     } catch (e) { /* ignore */ }
 }, 200);
 
-// 监听 storage 变化：当 isAutoTranslateEnabled 被设置为 true 时，如果当前有 tooltip 且还未展开，自动展开并开始翻译
-chrome.storage.onChanged.addListener((changes, area) => {
-    if (!changes || !changes.isAutoTranslateEnabled) return;
-    const newVal = !!changes.isAutoTranslateEnabled.newValue;
-    isAutoTranslateEnabled = newVal;
-    try {
-        if (newVal && currentTooltip && currentTooltip.dataset.isExpanded !== 'true') {
-            // 触发图标的点击处理器以展开并开始翻译
-            if (currentTooltip.icon && typeof currentTooltip.icon.click === 'function') {
-                currentTooltip.icon.click();
-            } else if (currentTooltip.icon && typeof currentTooltip.icon.onclick === 'function') {
-                currentTooltip.icon.onclick();
+const storageChangeEvent = extensionAPI && extensionAPI.storage && extensionAPI.storage.onChanged;
+if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') {
+    storageChangeEvent.addListener((changes, area) => {
+        if (!changes || !changes.isAutoTranslateEnabled) return;
+        const newVal = !!changes.isAutoTranslateEnabled.newValue;
+        isAutoTranslateEnabled = newVal;
+        try {
+            if (newVal && currentTooltip && currentTooltip.dataset.isExpanded !== 'true') {
+                if (currentTooltip.icon && typeof currentTooltip.icon.click === 'function') {
+                    currentTooltip.icon.click();
+                } else if (currentTooltip.icon && typeof currentTooltip.icon.onclick === 'function') {
+                    currentTooltip.icon.onclick();
+                }
             }
+        } catch (e) {
+            console.warn('响应 isAutoTranslateEnabled 变化时出错:', e);
         }
-    } catch (e) {
-        console.warn('响应 isAutoTranslateEnabled 变化时出错:', e);
-    }
-});
+    });
+}
 
 // 创建翻译结果显示的 tooltip
 function createTooltip(selectedText, position, isExpanded = false) {
@@ -709,8 +769,8 @@ function createTooltip(selectedText, position, isExpanded = false) {
         isAutoTranslateEnabled = e.target.checked;
         try {
             storageSet('sync', { isAutoTranslateEnabled });
-        } catch (e) {
-            try { chrome.storage && chrome.storage.sync && chrome.storage.sync.set({ isAutoTranslateEnabled }); } catch (e2) { /* ignore */ }
+        } catch (err) {
+            storageSetFallback({ isAutoTranslateEnabled });
         }
     };
 

@@ -50,6 +50,161 @@ document.addEventListener('DOMContentLoaded', () => {
         openai: createDefaultOpenAISettings()
     };
 
+    const extensionAPI = (() => {
+        if (typeof chrome !== 'undefined' && chrome) return chrome;
+        if (typeof browser !== 'undefined' && browser) return browser;
+        return null;
+    })();
+
+    try {
+        if (typeof chrome === 'undefined' && extensionAPI) {
+            window.chrome = extensionAPI;
+        }
+    } catch (e) { /* ignore */ }
+
+    const STORAGE_FALLBACK_PREFIX = 'etranslate:popup:';
+
+    const resolveStorageArea = (preferred = 'sync') => {
+        if (!extensionAPI || !extensionAPI.storage) return null;
+        if (preferred && extensionAPI.storage[preferred] && typeof extensionAPI.storage[preferred].get === 'function') {
+            return extensionAPI.storage[preferred];
+        }
+        if (extensionAPI.storage.local && typeof extensionAPI.storage.local.get === 'function') {
+            return extensionAPI.storage.local;
+        }
+        return null;
+    };
+
+    const storageArea = resolveStorageArea('sync');
+
+    const storageGetFallback = (keys, callback) => {
+        const result = {};
+        if (typeof localStorage === 'undefined') {
+            if (Array.isArray(keys)) {
+                keys.forEach((key) => { result[key] = undefined; });
+            } else if (typeof keys === 'object' && keys !== null) {
+                Object.keys(keys).forEach((key) => { result[key] = keys[key]; });
+            } else if (typeof keys === 'string') {
+                result[keys] = undefined;
+            }
+            callback(result);
+            return;
+        }
+
+        const readKey = (key, defaultValue) => {
+            try {
+                const raw = localStorage.getItem(STORAGE_FALLBACK_PREFIX + key);
+                if (raw == null) return defaultValue;
+                try { return JSON.parse(raw); } catch (err) { return raw; }
+            } catch (err) {
+                console.warn('popup localStorage 读取失败:', key, err);
+                return defaultValue;
+            }
+        };
+
+        if (Array.isArray(keys)) {
+            keys.forEach((key) => { result[key] = readKey(key, undefined); });
+        } else if (typeof keys === 'string') {
+            result[keys] = readKey(keys, undefined);
+        } else if (keys && typeof keys === 'object') {
+            Object.keys(keys).forEach((key) => { result[key] = readKey(key, keys[key]); });
+        }
+
+        callback(result);
+    };
+
+    const storageSetFallback = (obj, callback) => {
+        try {
+            if (typeof localStorage !== 'undefined') {
+                Object.keys(obj).forEach((key) => {
+                    try {
+                        localStorage.setItem(STORAGE_FALLBACK_PREFIX + key, JSON.stringify(obj[key]));
+                    } catch (err) {
+                        localStorage.setItem(STORAGE_FALLBACK_PREFIX + key, String(obj[key]));
+                    }
+                });
+            }
+        } catch (err) {
+            console.warn('popup localStorage 写入失败:', err);
+        } finally {
+            if (typeof callback === 'function') callback();
+        }
+    };
+
+    const storageRemoveFallback = (keys, callback) => {
+        try {
+            if (typeof localStorage !== 'undefined') {
+                (Array.isArray(keys) ? keys : [keys]).forEach((key) => {
+                    try { localStorage.removeItem(STORAGE_FALLBACK_PREFIX + key); } catch (err) { /* ignore */ }
+                });
+            }
+        } catch (err) {
+            console.warn('popup localStorage 删除失败:', err);
+        } finally {
+            if (typeof callback === 'function') callback();
+        }
+    };
+
+    const storageGet = (keys, callback) => {
+        if (storageArea) {
+            try {
+                storageArea.get(keys, (result) => {
+                    const lastErr = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
+                    if (lastErr) {
+                        console.warn('storage.get 失败，使用 fallback:', lastErr);
+                        storageGetFallback(keys, callback);
+                        return;
+                    }
+                    callback(result || {});
+                });
+                return;
+            } catch (err) {
+                console.warn('storage.get 调用异常，使用 fallback:', err);
+            }
+        }
+        storageGetFallback(keys, callback);
+    };
+
+    const storageSet = (obj, callback) => {
+        if (storageArea) {
+            try {
+                storageArea.set(obj, () => {
+                    const lastErr = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
+                    if (lastErr) {
+                        console.warn('storage.set 失败，使用 fallback:', lastErr);
+                        storageSetFallback(obj, callback);
+                        return;
+                    }
+                    if (typeof callback === 'function') callback();
+                });
+                return;
+            } catch (err) {
+                console.warn('storage.set 调用异常，使用 fallback:', err);
+            }
+        }
+        storageSetFallback(obj, callback);
+    };
+
+    const storageRemove = (keys, callback) => {
+        if (storageArea && typeof storageArea.remove === 'function') {
+            try {
+                storageArea.remove(keys, () => {
+                    const lastErr = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
+                    if (lastErr) {
+                        console.warn('storage.remove 失败，使用 fallback:', lastErr);
+                        storageRemoveFallback(keys, callback);
+                        return;
+                    }
+                    if (typeof callback === 'function') callback();
+                });
+                return;
+            } catch (err) {
+                console.warn('storage.remove 调用异常，使用 fallback:', err);
+            }
+        }
+        storageRemoveFallback(keys, callback);
+    };
+
     const setStatus = (text, color = '#555') => {
         statusDiv.textContent = text;
         statusDiv.style.color = color;
@@ -258,14 +413,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (openOptionsBtn) {
         openOptionsBtn.addEventListener('click', () => {
-            try {
-                chrome.runtime.openOptionsPage(() => {
-                    if (chrome.runtime.lastError) {
-                        setStatus('无法打开设置页面: ' + chrome.runtime.lastError.message, '#d93025');
+            const runtime = extensionAPI && extensionAPI.runtime;
+            if (runtime && typeof runtime.openOptionsPage === 'function') {
+                runtime.openOptionsPage(() => {
+                    const err = runtime && runtime.lastError;
+                    if (err) {
+                        setStatus('无法打开设置页面: ' + (err.message || err), '#d93025');
                     }
                 });
-            } catch (err) {
-                setStatus('无法打开设置页面: ' + (err.message || err), '#d93025');
+            } else {
+                try {
+                    window.open('options.html', '_blank', 'noopener');
+                } catch (err) {
+                    setStatus('无法打开设置页面: ' + (err.message || err), '#d93025');
+                }
             }
         });
     }
@@ -326,7 +487,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 
-    chrome.storage.sync.get([
+    storageGet([
         'serviceType',
         'sourceLang',
         'targetLang',
@@ -458,8 +619,8 @@ document.addEventListener('DOMContentLoaded', () => {
             openaiSettings: openaiToSave
         };
 
-        chrome.storage.sync.set(payload, () => {
-            chrome.storage.sync.remove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders'], () => { });
+        storageSet(payload, () => {
+            storageRemove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders'], () => { });
             saveButton.textContent = '已保存';
             setTimeout(() => {
                 saveButton.textContent = '保存设置';
@@ -544,14 +705,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const runTestTranslation = async (text, overrides = {}) => {
         return new Promise((resolve, reject) => {
-            const port = chrome.runtime.connect({ name: 'translate' });
+            const runtime = extensionAPI && extensionAPI.runtime;
+            if (!runtime || typeof runtime.connect !== 'function') {
+                reject(new Error('扩展运行时不可用，无法执行测试翻译'));
+                return;
+            }
+
+            let port;
+            try {
+                port = runtime.connect({ name: 'translate' });
+            } catch (err) {
+                reject(err instanceof Error ? err : new Error(String(err)));
+                return;
+            }
             let cumulative = '';
             let settled = false;
 
             const cleanup = () => {
                 if (!settled) {
                     settled = true;
-                    try { port.disconnect(); } catch (err) { }
+                    try { if (port && typeof port.disconnect === 'function') { port.disconnect(); } } catch (err) { }
                 }
             };
 
@@ -577,7 +750,8 @@ document.addEventListener('DOMContentLoaded', () => {
             port.onDisconnect.addListener(() => {
                 if (!settled) {
                     settled = true;
-                    const errMsg = chrome.runtime.lastError ? chrome.runtime.lastError.message : '连接已断开';
+                    const errObj = runtime && runtime.lastError;
+                    const errMsg = errObj ? (errObj.message || String(errObj)) : '连接已断开';
                     reject(new Error(errMsg));
                 }
             });
