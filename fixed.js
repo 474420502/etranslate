@@ -33,6 +33,32 @@ export const DEFAULT_OPENAI_SETTINGS = {
 
 export const MIN_NUM_PREDICT = 512;
 
+const REASONING_MODEL_HINTS = [
+    'deepseek-r1',
+    'deepseek-r0',
+    'deepseek-reasoner',
+    'o1',
+    'o3',
+    'o4',
+    'reason',
+    'think',
+    'qwen2.5',
+    'qwen-long',
+    'qwen-plus',
+    'claude-3.7-sonnet-thinking',
+    'claude-3.7-haiku-thinking',
+    'claude-3.6-sonnet-thinking',
+    'gemini-1.5-pro-exp',
+    'gemini-1.5-flash-thinking',
+    'gemini-2.0-flash-thinking'
+];
+
+export function isReasoningModel(modelName) {
+    if (!modelName) return false;
+    const lowered = String(modelName).toLowerCase();
+    return REASONING_MODEL_HINTS.some((hint) => lowered.includes(hint));
+}
+
 export function estimateTokenCount(text) {
     if (!text) return 0;
     const normalized = String(text).replace(/\s+/g, ' ').trim();
@@ -48,16 +74,23 @@ export function estimateTokenCount(text) {
 export function computeAdaptiveNumPredict({
     originalText,
     baseNumPredict,
-    numCtx
+    numCtx,
+    model
 } = {}) {
     const tokenCount = estimateTokenCount(originalText);
+    const reasoning = isReasoningModel(model);
     const baseCap = Number.isFinite(baseNumPredict) ? Math.max(MIN_NUM_PREDICT, Math.round(baseNumPredict)) : Infinity;
 
-    let desired = Math.max(MIN_NUM_PREDICT, Math.ceil(tokenCount * 1.35));
+    const translationAllowance = Math.ceil(tokenCount * (reasoning ? 1.25 : 1.1));
+    const reasoningAllowance = reasoning
+        ? Math.max(512, Math.ceil(tokenCount * 0.85))
+        : Math.max(128, Math.ceil(tokenCount * 0.25));
+
+    let desired = Math.max(MIN_NUM_PREDICT, translationAllowance + reasoningAllowance);
 
     if (Number.isFinite(numCtx) && numCtx > 0) {
-        const bufferedPromptTokens = Math.ceil(tokenCount * 1.1) + 128;
-        const available = Math.max(MIN_NUM_PREDICT, numCtx - bufferedPromptTokens);
+        const promptReserve = Math.ceil(tokenCount * (reasoning ? 1.2 : 1.05)) + (reasoning ? 320 : 160);
+        const available = Math.max(MIN_NUM_PREDICT, numCtx - promptReserve);
         const ctxCap = Math.max(MIN_NUM_PREDICT, Math.min(available, numCtx - 64));
         desired = Math.min(desired, ctxCap);
     }

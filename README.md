@@ -82,7 +82,7 @@
 - 模型：llama3、gpt-oss、qwen3-coder-30b（可扩展）
 - API 地址：默认为 `http://localhost:11434`
 - 服务类型：Ollama（本地）或 OpenAI / 兼容服务（云端）
-- 生成参数：可调节 Temperature、Top P、Top K、Context Window、Max Tokens（num_predict） 等采样配置，分别作用于 Ollama `options` 与 OpenAI 请求体。其中 Max Tokens 会在请求前依据原文长度自动调整（至少 512），面板中的数值作为上限参考
+- 生成参数：可调节 Temperature、Top P、Top K、Context Window、Max Tokens（num_predict） 等采样配置，分别作用于 Ollama `options` 与 OpenAI 请求体。其中 Max Tokens 会在请求前依据原文与当前模型特性自动调整（至少 512），思考/Reasoning 模型会额外预留 Token，面板中的数值作为上限参考
 - OpenAI 模式下可额外配置：手动模型名称、API Key、自定义请求模板、额外请求头（JSON）
 - 扩展内置请求头过滤，默认会去掉对本地 Ollama 的 `Origin` 预检；如仍遇到 403，可考虑代理方案
 - 侧边栏支持滚动、自动保存表单状态，适合在浏览网页时随时调整参数；如需更多空间，可展开“测试 ▾”分区获取调试反馈

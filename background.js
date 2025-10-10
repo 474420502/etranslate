@@ -197,7 +197,8 @@ chrome.runtime.onConnect.addListener((port) => {
         const dynamicNumPredict = computeAdaptiveNumPredict({
             originalText: incomingText,
             baseNumPredict,
-            numCtx: settings.num_ctx
+            numCtx: settings.num_ctx,
+            model: settings.model
         });
         settings.num_predict = dynamicNumPredict;
 
