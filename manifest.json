@@ -7,7 +7,8 @@
         "activeTab",
         "contextMenus",
         "storage",
-        "declarativeNetRequestWithHostAccess"
+        "declarativeNetRequestWithHostAccess",
+        "sidePanel"
     ],
     "host_permissions": [
         "http://localhost/*",
@@ -28,10 +29,11 @@
         }
     ],
     "action": {
-        "default_popup": "popup.html",
-        "default_title": "划词翻译设置"
+        "default_title": "划词翻译侧边栏"
     },
-    "options_page": "options.html",
+    "side_panel": {
+        "default_path": "panel.html"
+    },
     "declarative_net_request": {
         "rule_resources": [
             {

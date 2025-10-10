@@ -11,24 +11,35 @@ body.popup {
   width: 440px;
 }
 
-body.options {
-  max-width: 760px;
-  margin: 24px auto 32px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
-  border-radius: 12px;
-  background: #fff;
-}
-
-body.options > .settings-wrapper {
-  padding: 24px;
+body.panel {
+  width: 100%;
+  min-width: 320px;
+  max-width: 420px;
+  height: 100%;
+  overflow-y: auto;
+  background: #f7f9fc;
 }
 
 body.popup > .settings-wrapper {
   padding: 0;
 }
 
+body.panel > .settings-wrapper {
+  padding: 18px 16px 24px;
+  min-height: 100%;
+}
+
 .settings-wrapper {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.settings-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  flex: 1 1 auto;
 }
 
 .form-group {
@@ -68,6 +79,28 @@ textarea {
   margin-bottom: 0;
 }
 
+.generation-params > label {
+  font-weight: 600;
+  margin-bottom: 8px;
+  display: block;
+}
+
+.generation-params .param-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 12px;
+}
+
+.generation-params .param-item label {
+  font-weight: 600;
+  margin-bottom: 6px;
+  display: block;
+}
+
+.generation-params .param-item input {
+  width: 100%;
+}
+
 .header {
   display: flex;
   align-items: center;
@@ -75,6 +108,12 @@ textarea {
   margin-bottom: 20px;
   gap: 12px;
   flex-wrap: wrap;
+  position: sticky;
+  top: 0;
+  padding: 12px 0 8px;
+  background: inherit;
+  z-index: 2;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
 }
 
 .header h3 {
@@ -91,37 +130,32 @@ textarea {
 }
 
 .header-actions .service-selector {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(66, 133, 244, 0.1);
 }
 
 .header-actions .service-selector label {
   margin-bottom: 0;
-  font-weight: normal;
+  font-weight: 500;
+  color: #3367d6;
 }
 
 .header-actions .service-selector select {
   width: auto;
-  min-width: 120px;
-}
-
-.open-options {
-  background: none;
+  min-width: 140px;
+  background: transparent;
   border: none;
-  color: #4285f4;
-  cursor: pointer;
-  font-size: 13px;
+  font-weight: 600;
+  color: #1a73e8;
   padding: 2px 4px;
-  text-decoration: underline;
 }
 
-.open-options:focus {
+.header-actions .service-selector select:focus {
   outline: none;
-}
-
-body.options .open-options {
-  display: none;
 }
 
 .actions {
@@ -226,16 +260,6 @@ details[open] summary {
 }
 
 @media (max-width: 640px) {
-  body.options {
-    margin: 0;
-    border-radius: 0;
-    box-shadow: none;
-  }
-
-  body.options > .settings-wrapper {
-    padding: 16px;
-  }
-
   .form-row {
     flex-direction: column;
     gap: 12px;

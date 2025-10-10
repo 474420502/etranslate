@@ -13,6 +13,120 @@ import {
     handleStreamResponseByFormat
 } from './fixed.js';
 
+const SIDE_PANEL_PATH = 'panel.html';
+
+let actionClickBound = false;
+let tabHooksBound = false;
+
+const enableSidePanelForTab = (tabId) => {
+    if (!chrome.sidePanel || typeof tabId !== 'number') return;
+    try {
+        chrome.sidePanel.setOptions({ tabId, path: SIDE_PANEL_PATH, enabled: true }, () => {
+            const err = chrome.runtime.lastError;
+            if (err && !/No tab with id/.test(err.message || '')) {
+                console.warn('为标签页启用侧边栏失败:', tabId, err.message || err);
+            }
+        });
+    } catch (err) {
+        console.warn('调用 sidePanel.setOptions(tab) 失败:', tabId, err);
+    }
+};
+
+const enableSidePanelForAllTabs = () => {
+    if (!chrome.sidePanel || !chrome.tabs || typeof chrome.tabs.query !== 'function') return;
+    chrome.tabs.query({}, (tabs) => {
+        const err = chrome.runtime.lastError;
+        if (err) {
+            console.warn('查询标签页失败，无法启用侧边栏:', err.message || err);
+            return;
+        }
+        (tabs || []).forEach((tab) => {
+            if (!tab || typeof tab.id !== 'number') return;
+            // 跳过特殊 scheme（如 chrome://）
+            if (typeof tab.url === 'string' && tab.url.startsWith('chrome://')) return;
+            enableSidePanelForTab(tab.id);
+        });
+    });
+};
+
+const bindTabHooksIfNeeded = () => {
+    if (tabHooksBound || !chrome.tabs) return;
+    if (typeof chrome.tabs.onCreated?.addListener === 'function') {
+        chrome.tabs.onCreated.addListener((tab) => {
+            if (tab && typeof tab.id === 'number') {
+                enableSidePanelForTab(tab.id);
+            }
+        });
+    }
+    if (typeof chrome.tabs.onUpdated?.addListener === 'function') {
+        chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+            if (changeInfo && changeInfo.status === 'complete') {
+                enableSidePanelForTab(tabId);
+            }
+        });
+    }
+    if (typeof chrome.tabs.onActivated?.addListener === 'function') {
+        chrome.tabs.onActivated.addListener(({ tabId }) => {
+            enableSidePanelForTab(tabId);
+        });
+    }
+    tabHooksBound = true;
+};
+
+const bindActionFallback = () => {
+    if (actionClickBound || !chrome.action || typeof chrome.action.onClicked?.addListener !== 'function') return;
+    chrome.action.onClicked.addListener((tab) => {
+        if (chrome.sidePanel) {
+            const targetId = tab && typeof tab.id === 'number' ? tab.id : undefined;
+            try {
+                chrome.sidePanel.open(targetId != null ? { tabId: targetId } : {}, () => {
+                    const err = chrome.runtime.lastError;
+                    if (err) {
+                        console.warn('打开侧边栏失败:', err.message || err);
+                    }
+                });
+            } catch (err) {
+                console.warn('调用 sidePanel.open 失败:', err);
+            }
+        } else {
+            const url = chrome.runtime.getURL(SIDE_PANEL_PATH);
+            try {
+                chrome.tabs.create({ url });
+            } catch (err) {
+                console.warn('无法打开面板页面:', err);
+            }
+        }
+    });
+    actionClickBound = true;
+};
+
+const setupSidePanel = () => {
+    if (!chrome.sidePanel) {
+        console.warn('当前浏览器不支持侧边栏 API，将使用新标签页打开设置页面。');
+        bindActionFallback();
+        return;
+    }
+
+    enableSidePanelForAllTabs();
+    bindTabHooksIfNeeded();
+    bindActionFallback();
+
+    if (typeof chrome.sidePanel.setPanelBehavior === 'function') {
+        try {
+            chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }, () => {
+                const err = chrome.runtime.lastError;
+                if (err) {
+                    console.warn('设置侧边栏行为失败:', err.message || err);
+                }
+            });
+        } catch (err) {
+            console.warn('调用 sidePanel.setPanelBehavior 失败:', err);
+        }
+    }
+};
+
+setupSidePanel();
+
 chrome.runtime.onConnect.addListener((port) => {
     if (port.name !== 'translate') return;
 
@@ -61,6 +175,18 @@ chrome.runtime.onConnect.addListener((port) => {
         if (msg.extraHeaders) {
             settings.extraHeaders = msg.extraHeaders;
         }
+        ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
+            if (msg[key] !== undefined && msg[key] !== null && msg[key] !== '') {
+                const numeric = Number(msg[key]);
+                if (Number.isFinite(numeric)) {
+                    if (key === 'top_k' || key === 'num_ctx' || key === 'num_predict') {
+                        settings[key] = Math.max(1, Math.round(numeric));
+                    } else {
+                        settings[key] = numeric;
+                    }
+                }
+            }
+        });
         // allow per-request overrides for source/target language
         const requestTarget = msg.targetLang || settings.targetLang;
         const requestSource = msg.sourceLang || settings.sourceLang;
@@ -119,18 +245,32 @@ chrome.runtime.onConnect.addListener((port) => {
                 }
             };
 
+            const temperature = Number.isFinite(settings.temperature) ? settings.temperature : undefined;
+            const topP = Number.isFinite(settings.top_p) ? settings.top_p : undefined;
+            const topK = Number.isFinite(settings.top_k) ? Math.max(1, Math.round(settings.top_k)) : undefined;
+            const numCtx = Number.isFinite(settings.num_ctx) ? Math.max(1, Math.round(settings.num_ctx)) : undefined;
+            const numPredict = Number.isFinite(settings.num_predict) ? Math.max(1, Math.round(settings.num_predict)) : undefined;
+
             let body = null;
             if (template) {
                 // replace placeholders {{model}} {{prompt}} {{stream}} {{messages}}
                 body = template.replace(/\{\{\s*model\s*\}\}/g, jsonSafe(settings.model))
                     .replace(/\{\{\s*prompt\s*\}\}/g, jsonSafe(prompt))
                     .replace(/\{\{\s*stream\s*\}\}/g, 'true')
-                    .replace(/\{\{\s*messages\s*\}\}/g, jsonSafe([{ role: 'user', content: prompt }]));
+                    .replace(/\{\{\s*messages\s*\}\}/g, jsonSafe([{ role: 'user', content: prompt }]))
+                    .replace(/\{\{\s*temperature\s*\}\}/g, temperature === undefined ? 'null' : jsonSafe(temperature))
+                    .replace(/\{\{\s*top_p\s*\}\}/g, topP === undefined ? 'null' : jsonSafe(topP))
+                    .replace(/\{\{\s*top_k\s*\}\}/g, topK === undefined ? 'null' : jsonSafe(topK))
+                    .replace(/\{\{\s*num_ctx\s*\}\}/g, numCtx === undefined ? 'null' : jsonSafe(numCtx))
+                    .replace(/\{\{\s*num_predict\s*\}\}/g, numPredict === undefined ? 'null' : jsonSafe(numPredict));
             } else {
                 // fallback: if target URL looks like OpenAI, use chat body
                 if (isOpenAI) {
                     const messages = [{ role: 'user', content: prompt }];
                     const openaiBody = { model: settings.model, messages, stream: true };
+                    if (temperature !== undefined) openaiBody.temperature = temperature;
+                    if (topP !== undefined) openaiBody.top_p = topP;
+                    if (numPredict !== undefined) openaiBody.max_tokens = numPredict;
                     body = JSON.stringify(openaiBody);
                     if (settings.apiKey) {
                         if (/^(?:bearer|basic)\s+/i.test(settings.apiKey)) {
@@ -140,7 +280,17 @@ chrome.runtime.onConnect.addListener((port) => {
                         }
                     }
                 } else {
-                    body = JSON.stringify({ model: settings.model, prompt, stream: true });
+                    const ollamaPayload = { model: settings.model, prompt, stream: true };
+                    const options = {};
+                    if (temperature !== undefined) options.temperature = temperature;
+                    if (topP !== undefined) options.top_p = topP;
+                    if (topK !== undefined) options.top_k = topK;
+                    if (numCtx !== undefined) options.num_ctx = numCtx;
+                    if (numPredict !== undefined) options.num_predict = numPredict;
+                    if (Object.keys(options).length) {
+                        ollamaPayload.options = options;
+                    }
+                    body = JSON.stringify(ollamaPayload);
                 }
             }
 
@@ -207,7 +357,9 @@ chrome.runtime.onConnect.addListener((port) => {
 
 // Create context menu entries for copying translation / original selection
 chrome.runtime.onInstalled.addListener(() => {
+    setupSidePanel();
     try {
+        chrome.contextMenus.create({ id: 'etr_translate_selection', title: '翻译 选中内容', contexts: ['selection'] });
         chrome.contextMenus.create({ id: 'etr_copy_translation', title: '复制 翻译文本', contexts: ['selection'] });
         chrome.contextMenus.create({ id: 'etr_copy_original', title: '复制 原文（选中文本）', contexts: ['selection'] });
     } catch (e) {
@@ -217,7 +369,18 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
     if (!tab || !tab.id) return;
-    if (info.menuItemId === 'etr_copy_translation') {
+    if (info.menuItemId === 'etr_translate_selection') {
+        const message = { action: 'etr_translate_selection', text: info.selectionText || '' };
+        try {
+            if (typeof info.frameId === 'number') {
+                chrome.tabs.sendMessage(tab.id, message, { frameId: info.frameId });
+            } else {
+                chrome.tabs.sendMessage(tab.id, message);
+            }
+        } catch (e) {
+            console.warn('发送翻译指令失败:', e);
+        }
+    } else if (info.menuItemId === 'etr_copy_translation') {
         chrome.tabs.sendMessage(tab.id, { action: 'etr_copy', type: 'translation' }, (resp) => {
             // ignore response
         });

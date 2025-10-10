@@ -1326,48 +1326,73 @@ const ensureTooltipVisible = debounce(() => {
 window.addEventListener('resize', ensureTooltipVisible);
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
-        if (!msg || msg.action !== 'etr_copy') return;
-        const type = msg.type || 'translation';
+        if (!msg || !msg.action) return;
 
-        // helper to copy text
-        const doCopy = async (txt) => {
-            if (!txt) return false;
-            try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(txt);
-                } else {
-                    const ta = document.createElement('textarea');
-                    ta.value = txt;
-                    ta.style.position = 'fixed'; ta.style.left = '-9999px';
-                    document.body.appendChild(ta);
-                    ta.select();
-                    document.execCommand('copy');
-                    ta.remove();
+        if (msg.action === 'etr_copy') {
+            const type = msg.type || 'translation';
+
+            const doCopy = async (txt) => {
+                if (!txt) return false;
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(txt);
+                    } else {
+                        const ta = document.createElement('textarea');
+                        ta.value = txt;
+                        ta.style.position = 'fixed'; ta.style.left = '-9999px';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        ta.remove();
+                    }
+                    return true;
+                } catch (e) {
+                    return false;
                 }
-                return true;
-            } catch (e) {
-                return false;
-            }
-        };
+            };
 
-        if (type === 'translation') {
-            // prefer visible translation in tooltip, fall back to selection
-            let txt = '';
-            if (currentTooltip && currentTooltip.resultBlock && currentTooltip.resultBlock.textContent && currentTooltip.resultBlock.textContent.trim().length > 0) {
-                txt = currentTooltip.resultBlock.textContent;
-            } else {
-                const sel = window.getSelection();
-                txt = sel ? sel.toString() : '';
+            if (type === 'translation') {
+                let txt = '';
+                if (currentTooltip && currentTooltip.resultBlock && currentTooltip.resultBlock.textContent && currentTooltip.resultBlock.textContent.trim().length > 0) {
+                    txt = currentTooltip.resultBlock.textContent;
+                } else {
+                    const sel = window.getSelection();
+                    txt = sel ? sel.toString() : '';
+                }
+                doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
+                return true;
             }
-            doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
-            return true; // indicate async
+
+            if (type === 'original') {
+                const sel = window.getSelection();
+                const txt = sel ? sel.toString() : '';
+                doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
+                return true;
+            }
+            return;
         }
 
-        if (type === 'original') {
-            const sel = window.getSelection();
-            const txt = sel ? sel.toString() : '';
-            doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
-            return true;
+        if (msg.action === 'etr_translate_selection') {
+            const rawText = typeof msg.text === 'string' ? msg.text : '';
+            let text = rawText.trim();
+            if (!text) {
+                text = getSelectedText();
+            }
+            if (!text) {
+                if (typeof sendResponse === 'function') {
+                    sendResponse({ ok: false, error: 'empty-selection' });
+                }
+                return;
+            }
+
+            const anchor = lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number'
+                ? { pageX: lastMouse.x, pageY: lastMouse.y }
+                : null;
+            createTooltip(text, anchor, true);
+            if (typeof sendResponse === 'function') {
+                sendResponse({ ok: true });
+            }
+            return;
         }
     } catch (e) {
         // ignore

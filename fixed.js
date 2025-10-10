@@ -10,7 +10,12 @@ export const DEFAULT_OLLAMA_SETTINGS = {
     model: 'llama3:latest',
     apiEndpoint: 'http://localhost:11434',
     requestTemplate: '',
-    extraHeaders: ''
+    extraHeaders: '',
+    temperature: 0.90,
+    top_k: 128,
+    top_p: 0.3,
+    num_ctx: 32768,
+    num_predict: 12800
 };
 
 export const DEFAULT_OPENAI_SETTINGS = {
@@ -18,7 +23,12 @@ export const DEFAULT_OPENAI_SETTINGS = {
     apiEndpoint: 'https://api.openai.com/v1/chat/completions',
     apiKey: '',
     requestTemplate: '',
-    extraHeaders: ''
+    extraHeaders: '',
+    temperature: 0.90,
+    top_k: 128,
+    top_p: 0.3,
+    num_ctx: 32768,
+    num_predict: 12800
 };
 
 export const DEFAULT_SETTINGS = {
@@ -29,7 +39,12 @@ export const DEFAULT_SETTINGS = {
     serviceType: DEFAULT_COMMON_SETTINGS.serviceType,
     extraHeaders: DEFAULT_OLLAMA_SETTINGS.extraHeaders,
     apiKey: DEFAULT_OPENAI_SETTINGS.apiKey,
-    requestTemplate: DEFAULT_OPENAI_SETTINGS.requestTemplate
+    requestTemplate: DEFAULT_OPENAI_SETTINGS.requestTemplate,
+    temperature: DEFAULT_OLLAMA_SETTINGS.temperature,
+    top_k: DEFAULT_OLLAMA_SETTINGS.top_k,
+    top_p: DEFAULT_OLLAMA_SETTINGS.top_p,
+    num_ctx: DEFAULT_OLLAMA_SETTINGS.num_ctx,
+    num_predict: DEFAULT_OLLAMA_SETTINGS.num_predict
 };
 
 const extensionAPI = (() => {
@@ -168,6 +183,28 @@ export function resolveFetchUrl(settings) {
     }
 }
 
+// export function buildPrompt(text, targetLang, sourceLang) {
+//     const langDisplay = (lang) => {
+//         if (!lang) return 'the target language';
+//         if (lang === 'zh' || lang === 'zh-CN') return 'Simplified Chinese';
+//         if (lang === 'zh-TW' || lang === 'zh-Hant') return 'Traditional Chinese';
+//         if (lang === 'en') return 'English';
+//         if (lang === 'ja') return 'Japanese';
+//         return lang;
+//     };
+
+//     const targetName = langDisplay(targetLang);
+//     const res = `1. Translator
+// 2. Identify the input language
+// 3. Only output the translated text
+// 4. Pay attention to the format
+// 5. Translate to Target Language: ${targetName}
+// 6. Source text:
+// ${text}`;
+
+//     return res;
+// }
+
 export function buildPrompt(text, targetLang, sourceLang) {
     const langDisplay = (lang) => {
         if (!lang) return 'the target language';
@@ -179,12 +216,25 @@ export function buildPrompt(text, targetLang, sourceLang) {
     };
 
     const targetName = langDisplay(targetLang);
-    const res = `1. Translator
-2. Identify the input language
-3. Only output the translated text
-4. Pay attention to the format
-5. Translate to Target Language: ${targetName}
-6. Source text:
+
+    const res = `You are an expert translator.
+
+Return only a single JSON object and nothing else. The JSON must follow this template:
+[
+    { "tr_content": "...", "score": 0 },
+    { "tr_content": "...", "score": 0 },
+    { "tr_content": "...", "score": 0 }
+]
+
+
+Instructions:
+- Identify the input language automatically.
+- Provide exactly three distinct translation options inside the "translations" array, preserving the original meaning and order of ideas.
+- For each option, set "tr_content" to the translation text in the target language and "score" to an integer between 0 and 100 reflecting accuracy and fluency.
+- "score" should reflect both accuracy and fluency.
+Target Language: ${targetName}
+
+Source text:
 ${text}`;
 
     return res;
@@ -201,7 +251,12 @@ export async function loadSettings() {
         'apiEndpoint',
         'apiKey',
         'requestTemplate',
-        'extraHeaders'
+        'extraHeaders',
+        'temperature',
+        'top_k',
+        'top_p',
+        'num_ctx',
+        'num_predict'
     ];
 
     const result = await safeStorageGet(keys);
@@ -252,7 +307,60 @@ export async function loadSettings() {
         }
     }
 
+    const propagateNumeric = (value, fallback) => {
+        if (value === null || value === undefined || value === '') return fallback;
+        const num = Number(value);
+        return Number.isFinite(num) ? num : fallback;
+    };
+
+    if (result.temperature !== undefined) {
+        if (serviceType === 'openai') {
+            const val = propagateNumeric(result.temperature, openaiSettings.temperature);
+            openaiSettings.temperature = Math.min(2, Math.max(0, val));
+        } else {
+            const val = propagateNumeric(result.temperature, ollamaSettings.temperature);
+            ollamaSettings.temperature = Math.min(2, Math.max(0, val));
+        }
+    }
+    if (result.top_k !== undefined) {
+        if (serviceType === 'openai') {
+            const val = propagateNumeric(result.top_k, openaiSettings.top_k);
+            openaiSettings.top_k = Math.max(1, Math.round(val));
+        } else {
+            const val = propagateNumeric(result.top_k, ollamaSettings.top_k);
+            ollamaSettings.top_k = Math.max(1, Math.round(val));
+        }
+    }
+    if (result.top_p !== undefined) {
+        if (serviceType === 'openai') {
+            const val = propagateNumeric(result.top_p, openaiSettings.top_p);
+            openaiSettings.top_p = Math.min(1, Math.max(0, val));
+        } else {
+            const val = propagateNumeric(result.top_p, ollamaSettings.top_p);
+            ollamaSettings.top_p = Math.min(1, Math.max(0, val));
+        }
+    }
+    if (result.num_ctx !== undefined) {
+        if (serviceType === 'openai') {
+            const val = propagateNumeric(result.num_ctx, openaiSettings.num_ctx);
+            openaiSettings.num_ctx = Math.max(1, Math.round(val));
+        } else {
+            const val = propagateNumeric(result.num_ctx, ollamaSettings.num_ctx);
+            ollamaSettings.num_ctx = Math.max(1, Math.round(val));
+        }
+    }
+    if (result.num_predict !== undefined) {
+        if (serviceType === 'openai') {
+            const val = propagateNumeric(result.num_predict, openaiSettings.num_predict);
+            openaiSettings.num_predict = Math.max(1, Math.round(val));
+        } else {
+            const val = propagateNumeric(result.num_predict, ollamaSettings.num_predict);
+            ollamaSettings.num_predict = Math.max(1, Math.round(val));
+        }
+    }
+
     const activeSettings = serviceType === 'openai' ? openaiSettings : ollamaSettings;
+    const fallbackSettings = serviceType === 'openai' ? DEFAULT_OPENAI_SETTINGS : DEFAULT_OLLAMA_SETTINGS;
 
     return {
         serviceType,
@@ -263,6 +371,11 @@ export async function loadSettings() {
         apiKey: activeSettings.apiKey || '',
         requestTemplate: activeSettings.requestTemplate || '',
         extraHeaders: activeSettings.extraHeaders || '',
+        temperature: propagateNumeric(activeSettings.temperature, fallbackSettings.temperature),
+        top_k: propagateNumeric(activeSettings.top_k, fallbackSettings.top_k),
+        top_p: propagateNumeric(activeSettings.top_p, fallbackSettings.top_p),
+        num_ctx: propagateNumeric(activeSettings.num_ctx, fallbackSettings.num_ctx),
+        num_predict: propagateNumeric(activeSettings.num_predict, fallbackSettings.num_predict),
         ollamaSettings,
         openaiSettings
     };

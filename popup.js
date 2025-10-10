@@ -11,13 +11,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const requestTemplateInput = document.getElementById('requestTemplate');
     const openaiSettings = document.getElementById('openaiSettings');
     const extraHeadersInput = document.getElementById('extraHeaders');
-    const openOptionsBtn = document.getElementById('openOptions');
     const saveButton = document.getElementById('save');
     const testButton = document.getElementById('test');
     const statusDiv = document.getElementById('status');
     const testPromptInput = document.getElementById('testPrompt');
     const testTranslateButton = document.getElementById('testTranslate');
     const testResultPre = document.getElementById('testResult');
+    const temperatureInput = document.getElementById('temperature');
+    const topKInput = document.getElementById('top_k');
+    const topPInput = document.getElementById('top_p');
+    const numCtxInput = document.getElementById('num_ctx');
+    const numPredictInput = document.getElementById('num_predict');
 
     const DEFAULT_BASE = 'http://localhost:11434';
     const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
@@ -31,7 +35,12 @@ document.addEventListener('DOMContentLoaded', () => {
         model: FALLBACK_MODELS[0],
         apiEndpoint: DEFAULT_BASE,
         requestTemplate: '',
-        extraHeaders: ''
+        extraHeaders: '',
+        temperature: 0.95,
+        top_k: 40,
+        top_p: 0.9,
+        num_ctx: 32768,
+        num_predict: 32
     });
 
     const createDefaultOpenAISettings = () => ({
@@ -39,7 +48,12 @@ document.addEventListener('DOMContentLoaded', () => {
         apiEndpoint: DEFAULT_OPENAI_ENDPOINT,
         apiKey: '',
         requestTemplate: '',
-        extraHeaders: ''
+        extraHeaders: '',
+        temperature: 0.7,
+        top_k: 40,
+        top_p: 0.9,
+        num_ctx: 32768,
+        num_predict: 32
     });
 
     let cachedState = {
@@ -347,23 +361,83 @@ document.addEventListener('DOMContentLoaded', () => {
         return String(value);
     };
 
+    const PARAM_RULES = {
+        temperature: { min: 0, max: 2, integer: false },
+        top_k: { min: 1, integer: true },
+        top_p: { min: 0, max: 1, integer: false },
+        num_ctx: { min: 1, integer: true },
+        num_predict: { min: 1, integer: true }
+    };
+
+    const normalizeNumber = (value, fallback, rules = {}) => {
+        if (value === null || value === undefined || value === '') return fallback;
+        let num = Number(value);
+        if (!Number.isFinite(num)) return fallback;
+        if (rules.integer) {
+            num = Math.round(num);
+        }
+        if (typeof rules.min === 'number' && num < rules.min) {
+            num = rules.min;
+        }
+        if (typeof rules.max === 'number' && num > rules.max) {
+            num = rules.max;
+        }
+        return num;
+    };
+
+    const normalizeServiceGenerationParams = (settings, defaults) => {
+        const base = defaults || {};
+        const normalized = Object.assign({}, settings);
+        normalized.temperature = normalizeNumber(normalized.temperature, base.temperature, PARAM_RULES.temperature);
+        normalized.top_k = normalizeNumber(normalized.top_k, base.top_k, PARAM_RULES.top_k);
+        normalized.top_p = normalizeNumber(normalized.top_p, base.top_p, PARAM_RULES.top_p);
+        normalized.num_ctx = normalizeNumber(normalized.num_ctx, base.num_ctx, PARAM_RULES.num_ctx);
+        normalized.num_predict = normalizeNumber(normalized.num_predict, base.num_predict, PARAM_RULES.num_predict);
+        return normalized;
+    };
+
+    const applyGenerationParamsToInputs = (settings, defaults) => {
+        if (!temperatureInput || !topKInput || !topPInput || !numCtxInput || !numPredictInput) return;
+        const normalized = normalizeServiceGenerationParams(settings, defaults);
+        temperatureInput.value = normalized.temperature;
+        topKInput.value = normalized.top_k;
+        topPInput.value = normalized.top_p;
+        numCtxInput.value = normalized.num_ctx;
+        numPredictInput.value = normalized.num_predict;
+    };
+
+    const readGenerationParamsFromInputs = (defaults) => {
+        if (!temperatureInput || !topKInput || !topPInput || !numCtxInput || !numPredictInput) return {};
+        return {
+            temperature: normalizeNumber(temperatureInput.value, defaults.temperature, PARAM_RULES.temperature),
+            top_k: normalizeNumber(topKInput.value, defaults.top_k, PARAM_RULES.top_k),
+            top_p: normalizeNumber(topPInput.value, defaults.top_p, PARAM_RULES.top_p),
+            num_ctx: normalizeNumber(numCtxInput.value, defaults.num_ctx, PARAM_RULES.num_ctx),
+            num_predict: normalizeNumber(numPredictInput.value, defaults.num_predict, PARAM_RULES.num_predict)
+        };
+    };
+
     const captureCurrentServiceInputs = () => {
         const currentType = ensureServiceType(cachedState.serviceType);
         if (currentType === 'openai') {
             const existing = cachedState.openai || createDefaultOpenAISettings();
-            cachedState.openai = Object.assign({}, existing, {
+            const defaults = createDefaultOpenAISettings();
+            const params = readGenerationParamsFromInputs(defaults);
+            cachedState.openai = normalizeServiceGenerationParams(Object.assign({}, existing, {
                 apiEndpoint: (apiEndpointInput.value || '').trim(),
                 model: (modelManualInput.value || '').trim(),
                 apiKey: apiKeyInput ? apiKeyInput.value : existing.apiKey,
                 requestTemplate: requestTemplateInput ? requestTemplateInput.value : existing.requestTemplate,
                 extraHeaders: extraHeadersInput ? extraHeadersInput.value : existing.extraHeaders
-            });
+            }, params), defaults);
         } else {
             const existing = cachedState.ollama || createDefaultOllamaSettings();
-            cachedState.ollama = Object.assign({}, existing, {
+            const defaults = createDefaultOllamaSettings();
+            const params = readGenerationParamsFromInputs(defaults);
+            cachedState.ollama = normalizeServiceGenerationParams(Object.assign({}, existing, {
                 apiEndpoint: (apiEndpointInput.value || '').trim(),
                 model: modelSelect.value || existing.model
-            });
+            }, params), defaults);
         }
     };
 
@@ -377,9 +451,16 @@ document.addEventListener('DOMContentLoaded', () => {
         sourceLangSelect.value = cachedState.sourceLang || DEFAULT_SOURCE_LANG;
         targetLangSelect.value = cachedState.targetLang || DEFAULT_TARGET_LANG;
 
-        const activeSettings = normalizedType === 'openai'
+        const defaults = normalizedType === 'openai' ? createDefaultOpenAISettings() : createDefaultOllamaSettings();
+        const rawSettings = normalizedType === 'openai'
             ? (cachedState.openai || createDefaultOpenAISettings())
             : (cachedState.ollama || createDefaultOllamaSettings());
+        const activeSettings = normalizeServiceGenerationParams(rawSettings, defaults);
+        if (normalizedType === 'openai') {
+            cachedState.openai = activeSettings;
+        } else {
+            cachedState.ollama = activeSettings;
+        }
 
         const fallbackEndpoint = normalizedType === 'openai' ? DEFAULT_OPENAI_ENDPOINT : DEFAULT_BASE;
         const endpointValue = (activeSettings.apiEndpoint || '').trim() || fallbackEndpoint;
@@ -409,27 +490,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
         }
-    };
 
-    if (openOptionsBtn) {
-        openOptionsBtn.addEventListener('click', () => {
-            const runtime = extensionAPI && extensionAPI.runtime;
-            if (runtime && typeof runtime.openOptionsPage === 'function') {
-                runtime.openOptionsPage(() => {
-                    const err = runtime && runtime.lastError;
-                    if (err) {
-                        setStatus('无法打开设置页面: ' + (err.message || err), '#d93025');
-                    }
-                });
-            } else {
-                try {
-                    window.open('options.html', '_blank', 'noopener');
-                } catch (err) {
-                    setStatus('无法打开设置页面: ' + (err.message || err), '#d93025');
-                }
-            }
-        });
-    }
+        applyGenerationParamsToInputs(activeSettings, defaults);
+
+        if (temperatureInput && topKInput && topPInput && numCtxInput && numPredictInput) {
+            temperatureInput.placeholder = String(defaults.temperature ?? '');
+            topKInput.placeholder = String(defaults.top_k ?? '');
+            topPInput.placeholder = String(defaults.top_p ?? '');
+            numCtxInput.placeholder = String(defaults.num_ctx ?? '');
+            numPredictInput.placeholder = String(defaults.num_predict ?? '');
+        }
+    };
 
     const loadModels = async (endpoint, preferred, silent = false) => {
         const normalized = normalizeEndpoint(endpoint);
@@ -497,7 +568,12 @@ document.addEventListener('DOMContentLoaded', () => {
         'apiEndpoint',
         'apiKey',
         'requestTemplate',
-        'extraHeaders'
+        'extraHeaders',
+        'temperature',
+        'top_k',
+        'top_p',
+        'num_ctx',
+        'num_predict'
     ], (result) => {
         const rawType = typeof result.serviceType === 'string' ? result.serviceType.toLowerCase() : DEFAULT_SERVICE_TYPE;
         const storedServiceType = ensureServiceType(rawType);
@@ -505,11 +581,13 @@ document.addEventListener('DOMContentLoaded', () => {
         cachedState.sourceLang = result.sourceLang || DEFAULT_SOURCE_LANG;
         cachedState.targetLang = result.targetLang || DEFAULT_TARGET_LANG;
 
+        const defaultOllama = createDefaultOllamaSettings();
+        const defaultOpenai = createDefaultOpenAISettings();
         const storedOllama = (result.ollamaSettings && typeof result.ollamaSettings === 'object') ? result.ollamaSettings : {};
         const storedOpenai = (result.openaiSettings && typeof result.openaiSettings === 'object') ? result.openaiSettings : {};
 
-        cachedState.ollama = Object.assign(createDefaultOllamaSettings(), storedOllama);
-        cachedState.openai = Object.assign(createDefaultOpenAISettings(), storedOpenai);
+        cachedState.ollama = normalizeServiceGenerationParams(Object.assign({}, defaultOllama, storedOllama), defaultOllama);
+        cachedState.openai = normalizeServiceGenerationParams(Object.assign({}, defaultOpenai, storedOpenai), defaultOpenai);
 
         if (result.model) {
             if (storedServiceType === 'openai') {
@@ -544,6 +622,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
 
+        const propagateLegacyParam = (key) => {
+            if (!(key in PARAM_RULES)) return;
+            if (result[key] === undefined || result[key] === null || result[key] === '') return;
+            cachedState.ollama[key] = normalizeNumber(result[key], defaultOllama[key], PARAM_RULES[key]);
+            cachedState.openai[key] = normalizeNumber(result[key], defaultOpenai[key], PARAM_RULES[key]);
+        };
+
+        ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach(propagateLegacyParam);
+
         cachedState.serviceType = storedServiceType;
 
         // ensure dropdowns reflect stored values
@@ -573,10 +660,12 @@ document.addEventListener('DOMContentLoaded', () => {
         if (selectedType === 'ollama') {
             const endpoint = normalizeEndpoint(apiEndpointInput.value, DEFAULT_BASE);
             const modelValue = modelSelect.value || ollamaToSave.model || FALLBACK_MODELS[0];
-            ollamaToSave = Object.assign({}, ollamaToSave, {
+            const defaults = createDefaultOllamaSettings();
+            const params = readGenerationParamsFromInputs(defaults);
+            ollamaToSave = normalizeServiceGenerationParams(Object.assign({}, ollamaToSave, {
                 apiEndpoint: endpoint,
                 model: modelValue
-            });
+            }, params), defaults);
             cachedState.ollama = ollamaToSave;
         } else {
             const endpoint = normalizeEndpoint(apiEndpointInput.value, DEFAULT_OPENAI_ENDPOINT);
@@ -595,13 +684,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             }
 
-            openaiToSave = Object.assign({}, openaiToSave, {
+            const defaults = createDefaultOpenAISettings();
+            const params = readGenerationParamsFromInputs(defaults);
+            openaiToSave = normalizeServiceGenerationParams(Object.assign({}, openaiToSave, {
                 apiEndpoint: endpoint,
                 model: modelValue,
                 apiKey: apiKeyValue,
                 requestTemplate: requestTemplateValue,
                 extraHeaders: extraHeadersValue
-            });
+            }, params), defaults);
 
             cachedState.openai = openaiToSave;
             if (extraHeadersInput) {
@@ -620,7 +711,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         storageSet(payload, () => {
-            storageRemove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders'], () => { });
+            storageRemove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders', 'temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'], () => { });
             saveButton.textContent = '已保存';
             setTimeout(() => {
                 saveButton.textContent = '保存设置';
@@ -766,6 +857,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (overrides.apiKey) payload.apiKey = overrides.apiKey;
                 if (overrides.requestTemplate) payload.requestTemplate = overrides.requestTemplate;
                 if (overrides.extraHeaders) payload.extraHeaders = overrides.extraHeaders;
+                ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
+                    if (overrides[key] !== undefined && overrides[key] !== null) {
+                        payload[key] = overrides[key];
+                    }
+                });
                 port.postMessage(payload);
             } catch (err) {
                 cleanup();
@@ -819,6 +915,19 @@ document.addEventListener('DOMContentLoaded', () => {
                     overrides.extraHeaders = cachedState.ollama.extraHeaders;
                 }
             }
+
+            const defaults = currentType === 'openai' ? createDefaultOpenAISettings() : createDefaultOllamaSettings();
+            const liveParams = readGenerationParamsFromInputs(defaults);
+            ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
+                if (liveParams[key] !== undefined && liveParams[key] !== null) {
+                    overrides[key] = liveParams[key];
+                    if (currentType === 'openai') {
+                        cachedState.openai[key] = liveParams[key];
+                    } else {
+                        cachedState.ollama[key] = liveParams[key];
+                    }
+                }
+            });
 
             const result = await runTestTranslation(text, overrides);
             testResultPre.textContent = result || '[无结果]';
