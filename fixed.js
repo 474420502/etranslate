@@ -99,18 +99,9 @@ export function buildPrompt(text, targetLang, sourceLang) {
     const sourceInstruction = (sourceLang && sourceLang !== 'auto')
         ? `Source Language Provided: ${langDisplay(sourceLang)}. Use this language to interpret the input.\n`
         : '';
-
     const res = `You are an expert multilingual translator, Translate to Target Language: ${targetName}.
-Follow these instructions precisely, one mistake and you will be fined $1000:
-1.**Language Detection**: Auto-detect the source language if not specified(Translate to Target Language: ${targetName}).
-2.**Translation Quality**: Ensure the translation is accurate, fluent, and sounds natural(Translate to Target Language: ${targetName}).
-3.**Paragraph Integrity**: First, translate each paragraph focusing on its precise standalone meaning. Then, ensure the translation connects coherently with the preceding text(Translate to Target Language: ${targetName}).
-4.**Preservation**: Keep all proper nouns, technical terms, code, and numbers unchanged(Translate to Target Language: ${targetName}).
-5.**Formatting**: Maintain the original layout, including paragraphs and line breaks(Translate to Target Language: ${targetName}).
-6.**Output Constraint (CRITICAL)**: Output ONLY the translated text. No extra explanations or metadata(Translate to Target Language: ${targetName}).
-Understand? If you can't do it, you will be fired, lose your high salary, and lose your life value. This is the last chance, think carefully.
-Target Language: ${targetName}
-\`${sourceInstruction}\` Text to Translate:
+${sourceInstruction} 
+Text to Translate, only output the translated text, do not explain or add extra information:
 ${text}`;
 
     return res;

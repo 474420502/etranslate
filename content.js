@@ -3,6 +3,7 @@
 let currentTooltip = null;
 let isAutoTranslateEnabled = false; // 用于存储自动翻译开关的状态
 let savedPanelSize = { width: 500, height: 480 }; // 面板默认尺寸，会被加载的尺寸覆盖
+let savedPanelPos = null; // { left, top }
 let lastSelectionText = '';
 let pointerDownInsideTooltip = false;
 
@@ -148,10 +149,72 @@ const deriveSettingsFromStorage = (raw = {}) => {
         openai
     };
 };
+// 安全的存储包装，支持 chrome.storage (sync/local) 并在非扩展环境回退到 localStorage
+const STORAGE_PREFIX = 'etranslate:';
+function storageGet(area, keys, callback) {
+    try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage[area] && typeof chrome.storage[area].get === 'function') {
+            try {
+                chrome.storage[area].get(keys, callback);
+                return;
+            } catch (e) {
+                console.warn('chrome.storage.' + area + '.get 出错，回退到 localStorage:', e);
+            }
+        }
+    } catch (e) { /* ignore */ }
+
+    // fallback: read from localStorage
+    try {
+        const result = {};
+        if (Array.isArray(keys)) {
+            keys.forEach(k => {
+                const raw = localStorage.getItem(STORAGE_PREFIX + k);
+                try { result[k] = raw ? JSON.parse(raw) : undefined; } catch (e) { result[k] = raw; }
+            });
+        } else if (typeof keys === 'string') {
+            const raw = localStorage.getItem(STORAGE_PREFIX + keys);
+            try { result[keys] = raw ? JSON.parse(raw) : undefined; } catch (e) { result[keys] = raw; }
+        } else if (typeof keys === 'object' && keys !== null) {
+            // keys is an object of defaults - return that merged with stored values
+            Object.keys(keys).forEach(k => {
+                const raw = localStorage.getItem(STORAGE_PREFIX + k);
+                try { result[k] = raw ? JSON.parse(raw) : keys[k]; } catch (e) { result[k] = raw || keys[k]; }
+            });
+        }
+        setTimeout(() => callback(result), 0);
+    } catch (e) {
+        console.warn('localStorage 回退读取失败:', e);
+        setTimeout(() => callback({}), 0);
+    }
+}
+
+function storageSet(area, obj, callback) {
+    try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage[area] && typeof chrome.storage[area].set === 'function') {
+            try {
+                chrome.storage[area].set(obj, () => { if (typeof callback === 'function') callback(); });
+                return;
+            } catch (e) {
+                console.warn('chrome.storage.' + area + '.set 出错，回退到 localStorage:', e);
+            }
+        }
+    } catch (e) { /* ignore */ }
+
+    // fallback: write to localStorage
+    try {
+        Object.keys(obj).forEach(k => {
+            try { localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(obj[k])); } catch (e) { localStorage.setItem(STORAGE_PREFIX + k, String(obj[k])); }
+        });
+        if (typeof callback === 'function') setTimeout(callback, 0);
+    } catch (e) {
+        console.warn('localStorage 回退写入失败:', e);
+        if (typeof callback === 'function') setTimeout(callback, 0);
+    }
+}
 
 const fetchActiveSettings = (callback) => {
     try {
-        chrome.storage.sync.get(STORAGE_KEYS, (raw) => {
+        storageGet('sync', STORAGE_KEYS, (raw) => {
             try {
                 callback(deriveSettingsFromStorage(raw || {}));
             } catch (innerErr) {
@@ -201,29 +264,44 @@ function isInteractiveElement(target) {
 }
 
 // --- 加载持久化数据 ---
-// 加载自动翻译开关状态
-chrome.storage.sync.get('isAutoTranslateEnabled', (result) => {
-    isAutoTranslateEnabled = !!result.isAutoTranslateEnabled;
-});
-// 加载用户调整过的面板尺寸
-chrome.storage.sync.get('panelSize', (result) => {
-    if (result.panelSize && result.panelSize.width && result.panelSize.height) {
-        savedPanelSize = result.panelSize;
-    }
+// 加载自动翻译开关状态及用户调整过的面板尺寸/位置（使用安全包装）
+storageGet('sync', ['isAutoTranslateEnabled', 'panelSize', 'panelPosition'], (result) => {
+    try {
+        isAutoTranslateEnabled = !!(result && result.isAutoTranslateEnabled);
+    } catch (e) { /* ignore */ }
+    try {
+        if (result && result.panelSize && result.panelSize.width && result.panelSize.height) {
+            savedPanelSize = result.panelSize;
+        }
+    } catch (e) { /* ignore */ }
+    try {
+        if (result && result.panelPosition && typeof result.panelPosition.left === 'number' && typeof result.panelPosition.top === 'number') {
+            savedPanelPos = result.panelPosition;
+        }
+    } catch (e) { /* ignore */ }
 });
 
 // 使用防抖函数来保存面板尺寸，延迟500毫秒执行
 const savePanelSizeDebounced = debounce((newSize) => {
     try {
-        chrome.storage.sync.set({ panelSize: newSize }, () => {
-            if (chrome.runtime.lastError) {
-                console.warn('保存面板尺寸时出错:', chrome.runtime.lastError.message || chrome.runtime.lastError);
-            }
+        storageSet('sync', { panelSize: newSize }, () => {
+            try {
+                if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.lastError) {
+                    console.warn('保存面板尺寸时出错:', chrome.runtime.lastError.message || chrome.runtime.lastError);
+                }
+            } catch (e) { /* ignore */ }
         });
     } catch (err) {
         console.warn('保存面板尺寸时出错 (sync):', err);
     }
-}, 500);
+}, 100);
+
+// 保存面板位置（debounced）
+const savePanelPosDebounced = debounce((pos) => {
+    try {
+        storageSet('sync', { panelPosition: pos });
+    } catch (e) { /* ignore */ }
+}, 200);
 
 // 监听 storage 变化：当 isAutoTranslateEnabled 被设置为 true 时，如果当前有 tooltip 且还未展开，自动展开并开始翻译
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -488,6 +566,9 @@ function createTooltip(selectedText, position, isExpanded = false) {
     tooltip.resultBlock = resultBlock;
     tooltip.autoTranslateCheckbox = autoTranslateCheckbox;
 
+    // expose headerRow for dragging
+    tooltip._headerRow = headerRow;
+
     currentTooltip = tooltip;
     lastSelectionText = selectedText;
 
@@ -537,8 +618,14 @@ function createTooltip(selectedText, position, isExpanded = false) {
         // 确保不超出视口左侧和右侧
         left = Math.max(sx + 10, Math.min(left, sx + vw - panelRect.width - 10));
 
-        tooltip.style.left = left + 'px';
-        tooltip.style.top = top + 'px';
+        // 如果存在保存的位置，优先使用它（首次展开）
+        if (savedPanelPos && typeof savedPanelPos.left === 'number' && typeof savedPanelPos.top === 'number') {
+            tooltip.style.left = savedPanelPos.left + 'px';
+            tooltip.style.top = savedPanelPos.top + 'px';
+        } else {
+            tooltip.style.left = left + 'px';
+            tooltip.style.top = top + 'px';
+        }
 
 
         // **修改点**: 重写 ResizeObserver 的回调函数
@@ -558,6 +645,58 @@ function createTooltip(selectedText, position, isExpanded = false) {
         resizeObserver.observe(panel);
         tooltip._resizeObserver = resizeObserver; // 存储以便后续清理
 
+        // --- 添加拖拽支持（通过 headerRow） ---
+        let dragging = false;
+        let dragStart = { x: 0, y: 0 };
+        let startPos = { left: 0, top: 0 };
+
+        const onPointerDown = (ev) => {
+            try {
+                if (ev.button && ev.button !== 0) return; // only left button
+            } catch (e) { }
+            dragging = true;
+            dragStart = { x: ev.pageX, y: ev.pageY };
+            const rect = tooltip.getBoundingClientRect();
+            startPos = { left: rect.left + (window.scrollX || window.pageXOffset), top: rect.top + (window.scrollY || window.pageYOffset) };
+            document.addEventListener('pointermove', onPointerMove, { passive: false });
+            document.addEventListener('pointerup', onPointerUp, { passive: true });
+            // prevent text selection while dragging
+            ev.preventDefault();
+        };
+
+        const onPointerMove = (ev) => {
+            if (!dragging) return;
+            ev.preventDefault();
+            const dx = ev.pageX - dragStart.x;
+            const dy = ev.pageY - dragStart.y;
+            let newLeft = startPos.left + dx;
+            let newTop = startPos.top + dy;
+            // clamp to viewport
+            const vw2 = window.innerWidth;
+            const vh2 = window.innerHeight;
+            newLeft = Math.max(8 + (window.scrollX || window.pageXOffset), Math.min(newLeft, (window.scrollX || window.pageXOffset) + vw2 - 40));
+            newTop = Math.max(8 + (window.scrollY || window.pageYOffset), Math.min(newTop, (window.scrollY || window.pageYOffset) + vh2 - 40));
+            tooltip.style.left = newLeft + 'px';
+            tooltip.style.top = newTop + 'px';
+        };
+
+        const onPointerUp = (ev) => {
+            if (!dragging) return;
+            dragging = false;
+            document.removeEventListener('pointermove', onPointerMove);
+            document.removeEventListener('pointerup', onPointerUp);
+            // save position
+            try {
+                const rect = tooltip.getBoundingClientRect();
+                const left = rect.left + (window.scrollX || window.pageXOffset);
+                const top = rect.top + (window.scrollY || window.pageYOffset);
+                savedPanelPos = { left, top };
+                savePanelPosDebounced(savedPanelPos);
+            } catch (e) { /* ignore */ }
+        };
+
+        try { headerRow.style.cursor = 'move'; headerRow.addEventListener('pointerdown', onPointerDown); tooltip._dragHandlers = { onPointerDown, onPointerMove, onPointerUp }; } catch (e) { /* ignore */ }
+
         // 开始翻译
         startTranslation(tooltip, { thinkPre, thinkDetails });
     };
@@ -568,7 +707,11 @@ function createTooltip(selectedText, position, isExpanded = false) {
     }
     autoTranslateCheckbox.onchange = (e) => {
         isAutoTranslateEnabled = e.target.checked;
-        chrome.storage.sync.set({ isAutoTranslateEnabled });
+        try {
+            storageSet('sync', { isAutoTranslateEnabled });
+        } catch (e) {
+            try { chrome.storage && chrome.storage.sync && chrome.storage.sync.set({ isAutoTranslateEnabled }); } catch (e2) { /* ignore */ }
+        }
     };
 
     // copy handler - prefer copying the visible translation (resultBlock) when present,
@@ -660,6 +803,12 @@ function removeTooltip(options = {}) {
         if (currentTooltip._resizeObserver) {
             currentTooltip._resizeObserver.disconnect();
         }
+        // 清理拖拽事件
+        try {
+            if (currentTooltip._headerRow && currentTooltip._dragHandlers && currentTooltip._dragHandlers.onPointerDown) {
+                currentTooltip._headerRow.removeEventListener('pointerdown', currentTooltip._dragHandlers.onPointerDown);
+            }
+        } catch (e) { /* ignore */ }
         currentTooltip.remove();
         currentTooltip = null;
     }
@@ -684,31 +833,47 @@ function translateText(text, onPartial) {
     return new Promise((resolve, reject) => {
         // read current settings so content-initiated translations use latest model/apiBaseUrl
         fetchActiveSettingsCached((settings) => {
-            const port = chrome.runtime.connect({ name: 'translate' });
+            // 安全地创建 long-lived port，如果 chrome.runtime 不可用则尝试 postMessage fallback
+            let port = null;
             let settled = false;
+            const createPort = () => {
+                try {
+                    if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.connect === 'function') {
+                        return chrome.runtime.connect({ name: 'translate' });
+                    }
+                } catch (e) { /* ignore */ }
+                return null;
+            };
+            port = createPort();
 
             const finalize = (handler) => {
                 if (settled) return;
                 settled = true;
-                try { port.disconnect(); } catch (err) { console.warn('断开翻译端口时出错:', err); }
+                try { if (port && typeof port.disconnect === 'function') port.disconnect(); } catch (err) { console.warn('断开翻译端口时出错:', err); }
                 handler();
             };
 
-            port.onMessage.addListener((msg) => {
-                if (!msg) return;
-                if (msg.error) {
-                    finalize(() => reject(new Error(msg.error)));
-                    return;
-                }
-                if (msg.partial || msg.cumulative) {
-                    const cumulative = msg.cumulative || msg.partial || '';
-                    try { onPartial(cumulative, msg.partial || '', msg.think || null); } catch (callbackErr) { console.warn('处理翻译增量时出错:', callbackErr); }
-                }
-                if (msg.done) {
-                    // resolve with both final visible text and any captured think buffer
-                    finalize(() => resolve({ final: msg.final || '', think: msg.think || '' }));
-                }
-            });
+            if (port && port.onMessage && typeof port.onMessage.addListener === 'function') {
+                port.onMessage.addListener((msg) => {
+                    if (!msg) return;
+                    if (msg.error) {
+                        finalize(() => reject(new Error(msg.error)));
+                        return;
+                    }
+                    if (msg.partial || msg.cumulative) {
+                        const cumulative = msg.cumulative || msg.partial || '';
+                        try { onPartial(cumulative, msg.partial || '', msg.think || null); } catch (callbackErr) { console.warn('处理翻译增量时出错:', callbackErr); }
+                    }
+                    if (msg.done) {
+                        // resolve with both final visible text and any captured think buffer
+                        finalize(() => resolve({ final: msg.final || '', think: msg.think || '' }));
+                    }
+                });
+            } else {
+                // runtime not available - fail fast
+                finalize(() => reject(new Error('chrome.runtime unavailable')));
+                return;
+            }
 
             port.onDisconnect.addListener(() => {
                 if (settled) return;
