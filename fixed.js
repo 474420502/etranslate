@@ -179,16 +179,12 @@ export function buildPrompt(text, targetLang, sourceLang) {
     };
 
     const targetName = langDisplay(targetLang);
-    // make prompt style consistent with dataset examples
-    // when sourceLang is not provided or is 'auto' ask the model to identify the language
-    const sourceInstruction = (sourceLang && sourceLang !== 'auto')
-        ? `Source Language Provided: ${langDisplay(sourceLang)}.`
-        : `Source Language Provided: Identify the language.`;
-
-    const res = `You are an expert multilingual translator. Translate to Target Language: ${targetName}.
-${sourceInstruction}
-
-Text to translate — identify the input language and output the translated text only, do not explain or add extra information:
+    const res = `1. Translator
+2. Identify the input language
+3. Only output the translated text
+4. Pay attention to the format
+5. Translate to Target Language: ${targetName}
+6. Source text:
 ${text}`;
 
     return res;

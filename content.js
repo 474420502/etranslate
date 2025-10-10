@@ -77,6 +77,92 @@ const DEFAULT_OPENAI_SETTINGS = {
     extraHeaders: ''
 };
 
+function getViewportState() {
+    const doc = document.documentElement || document.body || { clientWidth: window.innerWidth, clientHeight: window.innerHeight };
+    const vw = Math.max(window.innerWidth || 0, doc.clientWidth || 0);
+    const vh = Math.max(window.innerHeight || 0, doc.clientHeight || 0);
+    const sx = window.scrollX != null ? window.scrollX : (window.pageXOffset != null ? window.pageXOffset : doc.scrollLeft || 0);
+    const sy = window.scrollY != null ? window.scrollY : (window.pageYOffset != null ? window.pageYOffset : doc.scrollTop || 0);
+    return { vw, vh, sx, sy };
+}
+
+function clampToViewport(candidateLeft, candidateTop, width, height, margin = 10) {
+    const { vw, vh, sx, sy } = getViewportState();
+    const safeWidth = Math.max(0, vw - margin * 2);
+    const safeHeight = Math.max(0, vh - margin * 2);
+
+    let left = candidateLeft;
+    let top = candidateTop;
+
+    if (width >= safeWidth) {
+        left = sx + margin;
+    } else {
+        const minLeft = sx + margin;
+        const maxLeft = sx + vw - width - margin;
+        left = Math.max(minLeft, Math.min(left, maxLeft));
+    }
+
+    if (height >= safeHeight) {
+        top = sy + margin;
+    } else {
+        const minTop = sy + margin;
+        const maxTop = sy + vh - height - margin;
+        top = Math.max(minTop, Math.min(top, maxTop));
+    }
+
+    return { left, top };
+}
+
+function isRectFullyVisible(left, top, width, height, margin = 10) {
+    const { vw, vh, sx, sy } = getViewportState();
+    const minLeft = sx + margin;
+    const minTop = sy + margin;
+    const maxLeft = sx + vw - width - margin;
+    const maxTop = sy + vh - height - margin;
+    if (width > vw - margin * 2 || height > vh - margin * 2) {
+        return false;
+    }
+    return left >= minLeft && top >= minTop && left <= maxLeft && top <= maxTop;
+}
+
+function getSelectionRect() {
+    try {
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return null;
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        if (!rect || (!rect.width && !rect.height)) return null;
+        const { sx, sy } = getViewportState();
+        return {
+            left: rect.left + sx,
+            top: rect.top + sy,
+            right: rect.right + sx,
+            bottom: rect.bottom + sy,
+            width: rect.width,
+            height: rect.height
+        };
+    } catch (e) {
+        return null;
+    }
+}
+
+function resolveAnchorPoint(position) {
+    if (position && typeof position.pageX === 'number' && typeof position.pageY === 'number') {
+        return { pageX: position.pageX, pageY: position.pageY };
+    }
+    const selectionRect = getSelectionRect();
+    if (selectionRect) {
+        return {
+            pageX: selectionRect.left + selectionRect.width / 2,
+            pageY: selectionRect.top + selectionRect.height / 2
+        };
+    }
+    if (lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number') {
+        return { pageX: lastMouse.x, pageY: lastMouse.y };
+    }
+    const { vw, vh, sx, sy } = getViewportState();
+    return { pageX: sx + vw / 2, pageY: sy + vh / 2 };
+}
+
 const STORAGE_KEYS = [
     'serviceType',
     'sourceLang',
@@ -425,10 +511,10 @@ function createTooltip(selectedText, position, isExpanded = false) {
     panel.id = 'etranslate-panel';
     // **修改点**: 将样式设置分开，并应用加载的尺寸
     panel.style.display = 'none'; /* 默认隐藏 */
-    panel.style.position = 'absolute';
-    panel.style.bottom = '40px'; /* 定位在图标上方 (展开前) */
-    panel.style.left = '50%';
-    panel.style.transform = 'translateX(-50%)';
+    panel.style.position = 'relative';
+    panel.style.left = '0';
+    panel.style.top = '0';
+    panel.style.transform = 'none';
     panel.style.width = `${savedPanelSize.width}px`; // 应用保存的宽度
     panel.style.height = `${savedPanelSize.height}px`; // 应用保存的高度
     panel.style.maxWidth = '90vw';
@@ -544,79 +630,43 @@ function createTooltip(selectedText, position, isExpanded = false) {
 
     // --- 初始图标定位（会做边界保护，防止图标超出视口） ---
     (function setIconPosition() {
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const sx = window.scrollX || window.pageXOffset;
-        const sy = window.scrollY || window.pageYOffset;
-        const cursorX = position.pageX;
-        const cursorY = position.pageY;
+        const anchor = resolveAnchorPoint(position);
+        const iconSize = 32;
+        const iconHalf = iconSize / 2;
+        let left = anchor.pageX - iconHalf;
+        let top = anchor.pageY - iconHalf;
 
-        // icon size ~32, keep margin
-        const iconHalf = 16;
-        let left = cursorX - iconHalf;
-        let top = cursorY - iconHalf;
-
-        // clamp within viewport + small padding
-        const minLeft = sx + 8;
-        const maxLeft = sx + vw - 40;
-        const minTop = sy + 8;
-        const maxTop = sy + vh - 40;
-
-        if (left < minLeft) left = minLeft;
-        if (left > maxLeft) left = maxLeft;
-        if (top < minTop) top = minTop;
-        if (top > maxTop) top = maxTop;
-
-        // 如果当前页面存在选区，尽量避免把 icon 放在选区上方，尝试放到选区的右/左/上/下
-        try {
-            const sel = window.getSelection();
-            if (sel && sel.rangeCount > 0) {
-                const r = sel.getRangeAt(0);
-                const cr = r.getBoundingClientRect();
-                if (cr && (cr.width || cr.height)) {
-                    const selRect = {
-                        left: cr.left + sx,
-                        top: cr.top + sy,
-                        right: cr.right + sx,
-                        bottom: cr.bottom + sy,
-                        width: cr.width,
-                        height: cr.height
-                    };
-                    const iconRect = { left, top, right: left + iconHalf * 2, bottom: top + iconHalf * 2 };
-                    const overlap = !(iconRect.right < selRect.left || iconRect.left > selRect.right || iconRect.bottom < selRect.top || iconRect.top > selRect.bottom);
-                    if (overlap) {
-                        const gap = 8;
-                        // 优先放在右侧
-                        if (selRect.right + gap + iconHalf * 2 <= sx + vw - 10) {
-                            left = selRect.right + gap;
-                            top = Math.min(Math.max(selRect.top, sy + 8), sy + vh - iconHalf * 2 - 8);
-                        }
-                        // 否则左侧
-                        else if (selRect.left - gap - iconHalf * 2 >= sx + 8) {
-                            left = selRect.left - gap - iconHalf * 2;
-                            top = Math.min(Math.max(selRect.top, sy + 8), sy + vh - iconHalf * 2 - 8);
-                        }
-                        // 否则上方
-                        else if (selRect.top - gap - iconHalf * 2 >= sy + 8) {
-                            top = selRect.top - gap - iconHalf * 2;
-                            left = Math.min(Math.max(selRect.left, sx + 8), sx + vw - iconHalf * 2 - 8);
-                        }
-                        // 否则下方
-                        else if (selRect.bottom + gap + iconHalf * 2 <= sy + vh - 8) {
-                            top = selRect.bottom + gap;
-                            left = Math.min(Math.max(selRect.left, sx + 8), sx + vw - iconHalf * 2 - 8);
-                        }
-
-                        // 最后再 clamp 一遍
-                        left = Math.max(sx + 8, Math.min(left, sx + vw - iconHalf * 2 - 8));
-                        top = Math.max(sy + 8, Math.min(top, sy + vh - iconHalf * 2 - 8));
+        const selectionRect = getSelectionRect();
+        if (selectionRect) {
+            const iconRect = { left, top, right: left + iconSize, bottom: top + iconSize };
+            const overlap = !(iconRect.right < selectionRect.left || iconRect.left > selectionRect.right || iconRect.bottom < selectionRect.top || iconRect.top > selectionRect.bottom);
+            if (overlap) {
+                const gap = 8;
+                const candidates = [
+                    { left: selectionRect.right + gap, top: selectionRect.top },
+                    { left: selectionRect.left - iconSize - gap, top: selectionRect.top },
+                    { left: selectionRect.left, top: selectionRect.top - iconSize - gap },
+                    { left: selectionRect.left, top: selectionRect.bottom + gap }
+                ];
+                let best = null;
+                for (const candidate of candidates) {
+                    const clamped = clampToViewport(candidate.left, candidate.top, iconSize, iconSize, 8);
+                    const adjustment = Math.abs(clamped.left - candidate.left) + Math.abs(clamped.top - candidate.top);
+                    if (!best || adjustment < best.adjustment) {
+                        best = { left: clamped.left, top: clamped.top, adjustment };
+                        if (adjustment === 0) break;
                     }
                 }
+                if (best) {
+                    left = best.left;
+                    top = best.top;
+                }
             }
-        } catch (e) { /* ignore */ }
+        }
 
-        tooltip.style.left = left + 'px';
-        tooltip.style.top = top + 'px';
+        const finalPos = clampToViewport(left, top, iconSize, iconSize, 8);
+        tooltip.style.left = finalPos.left + 'px';
+        tooltip.style.top = finalPos.top + 'px';
     })();
 
     // --- 附加属性和事件 ---
@@ -644,48 +694,61 @@ function createTooltip(selectedText, position, isExpanded = false) {
         panel.style.pointerEvents = 'auto';
         icon.style.pointerEvents = 'none';
 
-        // **修改点**: 移除旧的 transform 和 bottom 样式，以便精确定位
-        panel.style.transform = 'none';
-        panel.style.bottom = 'auto';
-        panel.style.left = 'auto';
+        panel.style.left = '0';
+        panel.style.top = '0';
 
-        // 重新定位面板，此逻辑仅在首次展开时运行
-        const panelRect = panel.getBoundingClientRect(); // 获取应用了保存尺寸后的实际大小
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
-        const sx = window.scrollX || window.pageXOffset;
-        const sy = window.scrollY || window.pageYOffset;
-        const cursorX = position.pageX;
-        const cursorY = position.pageY;
+        const panelRect = panel.getBoundingClientRect();
+        const panelWidth = panelRect.width || savedPanelSize.width;
+        const panelHeight = panelRect.height || savedPanelSize.height;
+        const margin = 12;
+        const anchor = resolveAnchorPoint(position);
+        const selectionRect = getSelectionRect();
 
-        // 决定垂直位置
-        let top;
-        if (cursorY - sy + panelRect.height + 20 < vh) { // 检查下方是否有足够空间
-            top = cursorY + 15;
-        } else { // 否则放在上方
-            top = cursorY - panelRect.height - 15;
+        const candidatePositions = [];
+        if (selectionRect) {
+            const centerLeft = selectionRect.left + (selectionRect.width - panelWidth) / 2;
+            candidatePositions.push({ left: centerLeft, top: selectionRect.bottom + margin });
+            candidatePositions.push({ left: centerLeft, top: selectionRect.top - panelHeight - margin });
+            candidatePositions.push({ left: selectionRect.right + margin, top: selectionRect.top });
+            candidatePositions.push({ left: selectionRect.left - panelWidth - margin, top: selectionRect.top });
         }
-        // 确保不超出视口顶部和底部
-        top = Math.max(sy + 10, Math.min(top, sy + vh - panelRect.height - 10));
+        candidatePositions.push({ left: anchor.pageX + margin, top: anchor.pageY + margin });
+        candidatePositions.push({ left: anchor.pageX - panelWidth - margin, top: anchor.pageY + margin });
+        candidatePositions.push({ left: anchor.pageX + margin, top: anchor.pageY - panelHeight - margin });
+        candidatePositions.push({ left: anchor.pageX - panelWidth - margin, top: anchor.pageY - panelHeight - margin });
 
-        // 决定水平位置
-        let left;
-        if (cursorX - sx + panelRect.width + 20 < vw) { // 检查右侧是否有足够空间
-            left = cursorX + 15;
-        } else { // 否则放在左侧
-            left = cursorX - panelRect.width - 15;
+        let bestPlacement = null;
+        let bestAdjustment = Number.POSITIVE_INFINITY;
+        const fallback = clampToViewport(anchor.pageX + margin, anchor.pageY + margin, panelWidth, panelHeight, margin);
+
+        for (const pos of candidatePositions) {
+            const clamped = clampToViewport(pos.left, pos.top, panelWidth, panelHeight, margin);
+            const adjustment = Math.abs(clamped.left - pos.left) + Math.abs(clamped.top - pos.top);
+            if (adjustment < bestAdjustment) {
+                bestAdjustment = adjustment;
+                bestPlacement = clamped;
+                if (adjustment === 0) break;
+            }
         }
-        // 确保不超出视口左侧和右侧
-        left = Math.max(sx + 10, Math.min(left, sx + vw - panelRect.width - 10));
 
-        // 如果存在保存的位置，优先使用它（首次展开）
+        if (!bestPlacement) {
+            bestPlacement = fallback;
+        }
+
         if (savedPanelPos && typeof savedPanelPos.left === 'number' && typeof savedPanelPos.top === 'number') {
-            tooltip.style.left = savedPanelPos.left + 'px';
-            tooltip.style.top = savedPanelPos.top + 'px';
-        } else {
-            tooltip.style.left = left + 'px';
-            tooltip.style.top = top + 'px';
+            if (isRectFullyVisible(savedPanelPos.left, savedPanelPos.top, panelWidth, panelHeight, margin)) {
+                bestPlacement = { left: savedPanelPos.left, top: savedPanelPos.top };
+            } else {
+                const clampedSaved = clampToViewport(savedPanelPos.left, savedPanelPos.top, panelWidth, panelHeight, margin);
+                const savedAdjustment = Math.abs(clampedSaved.left - savedPanelPos.left) + Math.abs(clampedSaved.top - savedPanelPos.top);
+                if (savedAdjustment < 120) {
+                    bestPlacement = clampedSaved;
+                }
+            }
         }
+
+        tooltip.style.left = bestPlacement.left + 'px';
+        tooltip.style.top = bestPlacement.top + 'px';
 
 
         // **修改点**: 重写 ResizeObserver 的回调函数
@@ -729,15 +792,12 @@ function createTooltip(selectedText, position, isExpanded = false) {
             ev.preventDefault();
             const dx = ev.pageX - dragStart.x;
             const dy = ev.pageY - dragStart.y;
-            let newLeft = startPos.left + dx;
-            let newTop = startPos.top + dy;
-            // clamp to viewport
-            const vw2 = window.innerWidth;
-            const vh2 = window.innerHeight;
-            newLeft = Math.max(8 + (window.scrollX || window.pageXOffset), Math.min(newLeft, (window.scrollX || window.pageXOffset) + vw2 - 40));
-            newTop = Math.max(8 + (window.scrollY || window.pageYOffset), Math.min(newTop, (window.scrollY || window.pageYOffset) + vh2 - 40));
-            tooltip.style.left = newLeft + 'px';
-            tooltip.style.top = newTop + 'px';
+            const rect = tooltip.getBoundingClientRect();
+            const candidateLeft = startPos.left + dx;
+            const candidateTop = startPos.top + dy;
+            const clamped = clampToViewport(candidateLeft, candidateTop, rect.width, rect.height, 12);
+            tooltip.style.left = clamped.left + 'px';
+            tooltip.style.top = clamped.top + 'px';
         };
 
         const onPointerUp = (ev) => {
@@ -750,7 +810,10 @@ function createTooltip(selectedText, position, isExpanded = false) {
                 const rect = tooltip.getBoundingClientRect();
                 const left = rect.left + (window.scrollX || window.pageXOffset);
                 const top = rect.top + (window.scrollY || window.pageYOffset);
-                savedPanelPos = { left, top };
+                const clamped = clampToViewport(left, top, rect.width, rect.height, 12);
+                savedPanelPos = { left: clamped.left, top: clamped.top };
+                tooltip.style.left = clamped.left + 'px';
+                tooltip.style.top = clamped.top + 'px';
                 savePanelPosDebounced(savedPanelPos);
             } catch (e) { /* ignore */ }
         };
@@ -1240,6 +1303,27 @@ window.addEventListener('beforeunload', () => {
         clearTimeout(selectionStableTimer);
     }
 });
+
+const ensureTooltipVisible = debounce(() => {
+    if (!currentTooltip) return;
+    try {
+        const rect = currentTooltip.getBoundingClientRect();
+        const width = rect.width || (currentTooltip.dataset.isExpanded === 'true' ? (currentTooltip.panel ? currentTooltip.panel.offsetWidth || savedPanelSize.width : savedPanelSize.width) : 32);
+        const height = rect.height || (currentTooltip.dataset.isExpanded === 'true' ? (currentTooltip.panel ? currentTooltip.panel.offsetHeight || savedPanelSize.height : savedPanelSize.height) : 32);
+        const margin = currentTooltip.dataset.isExpanded === 'true' ? 12 : 8;
+        const { sx, sy } = getViewportState();
+        const left = rect.left + sx;
+        const top = rect.top + sy;
+        const clamped = clampToViewport(left, top, width, height, margin);
+        currentTooltip.style.left = clamped.left + 'px';
+        currentTooltip.style.top = clamped.top + 'px';
+        if (currentTooltip.dataset.isExpanded === 'true') {
+            savedPanelPos = { left: clamped.left, top: clamped.top };
+        }
+    } catch (err) { /* ignore */ }
+}, 80);
+
+window.addEventListener('resize', ensureTooltipVisible);
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try {
         if (!msg || msg.action !== 'etr_copy') return;
