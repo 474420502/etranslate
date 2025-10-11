@@ -30,9 +30,11 @@
     const storageSet = typeof storage.storageSet === 'function'
         ? storage.storageSet
         : (_area, _obj, cb) => cb && cb();
-    const storageSetFallback = typeof storage.storageSetFallback === 'function'
+    const storageSetFallback = (typeof storage.storageSetFallback === 'function')
         ? storage.storageSetFallback
-        : (_obj, cb) => cb && cb();
+        : (typeof window !== 'undefined' && window.etr_shared_storage && typeof window.etr_shared_storage.storageSetFallback === 'function')
+            ? window.etr_shared_storage.storageSetFallback
+            : (_obj, cb) => cb && cb();
 
     let savedPanelSize = { width: 720, height: 480 };
     let savedPanelPos = null;

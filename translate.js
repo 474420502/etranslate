@@ -107,25 +107,60 @@
                         const target = settings.targetLang || '';
                         if (tooltip._infoRow) {
                             tooltip._infoRow.textContent = (modelName ? ('模型: ' + modelName) : '') + (modelName && target ? ' · ' : '') + (target ? ('翻译为: ' + target) : '');
-                          
+
                         }
                     } catch (e) { }
                 });
             } catch (e) { }
 
+            // Buffer and throttle partial updates to avoid excessive DOM writes / reflows.
+            let partialBuffer = '';
+            let rafScheduled = false;
+            let lastStatsUpdate = 0;
+            const STATS_UPDATE_MS = 150; // at most update stats every ~150ms
+
+            const scheduleRender = () => {
+                if (rafScheduled) return;
+                rafScheduled = true;
+                requestAnimationFrame(() => {
+                    try {
+                        if (document.body.contains(tooltip)) {
+                            resultBlock.textContent = partialBuffer || '';
+                        }
+                    } catch (e) { /* ignore rendering errors */ }
+                    rafScheduled = false;
+                });
+            };
+
             const res = await translateText(selectedText, (cumulative, partial, think) => {
                 if (!document.body.contains(tooltip)) return;
-                resultBlock.textContent = cumulative || '';
+
+                // Prefer cumulative when available; otherwise append partial.
+                if (typeof cumulative === 'string' && cumulative.length >= 0) {
+                    partialBuffer = cumulative;
+                } else if (typeof partial === 'string') {
+                    partialBuffer = partialBuffer ? partialBuffer : '';
+                    // if partial is chunk, attempt to reflect it; but cumulative is preferred
+                    partialBuffer = partial;
+                }
+
+                scheduleRender();
+
+                // Update lightweight stats at a limited frequency to avoid heavy computations each chunk
                 try {
                     const now = Date.now();
-                    if (startTime === null) { startTime = now; totalChars = (cumulative || '').length; }
-                    else totalChars = (cumulative || '').length;
-                    const elapsed = Math.max(0.001, (now - startTime) / 1000);
-                    const charsPerSec = Math.round(totalChars / elapsed);
-                    const estTokensPerSec = Math.round(charsToTokens(totalChars) / Math.max(0.001, elapsed));
-                    statusSpan.textContent = `接收中 · ${charsPerSec} 字/秒 · 约 ${estTokensPerSec} t/s`;
-                    statusSpan.style.color = '#bbb';
-                } catch (e) { }
+                    if (startTime === null) { startTime = now; totalChars = (partialBuffer || '').length; }
+                    else totalChars = (partialBuffer || '').length;
+                    if (now - lastStatsUpdate > STATS_UPDATE_MS) {
+                        const elapsed = Math.max(0.001, (now - startTime) / 1000);
+                        const charsPerSec = Math.round(totalChars / elapsed);
+                        const estTokensPerSec = Math.round(charsToTokens(totalChars) / Math.max(0.001, elapsed));
+                        statusSpan.textContent = `接收中 · ${charsPerSec} 字/秒 · 约 ${estTokensPerSec} t/s`;
+                        statusSpan.style.color = '#bbb';
+                        lastStatsUpdate = now;
+                    }
+                } catch (e) { /* ignore */ }
+
                 try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
                 if (statusSpan.textContent === '正在连接...') statusSpan.textContent = '接收数据中...';
                 if (typeof think === 'string' && thinkPre) {

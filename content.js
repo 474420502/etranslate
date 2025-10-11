@@ -68,7 +68,12 @@ if (!storageGet || !storageSet) {
                 return;
             }
         } catch (e) { }
-        // best-effort fallback
+        // best-effort fallback (use shared_storage if available)
+        try {
+            if (window.etr_shared_storage && typeof window.etr_shared_storage.storageGetFallback === 'function') {
+                return window.etr_shared_storage.storageGetFallback(keys, cb);
+            }
+        } catch (e) { }
         if (window.etr_storage.storageGetFallback) return window.etr_storage.storageGetFallback(keys, cb);
         setTimeout(() => cb({}), 0);
     };
@@ -77,6 +82,11 @@ if (!storageGet || !storageSet) {
             if (typeof chrome !== 'undefined' && chrome && chrome.storage && chrome.storage.sync) {
                 chrome.storage.sync.set(obj, () => { if (typeof cb === 'function') cb(); });
                 return;
+            }
+        } catch (e) { }
+        try {
+            if (window.etr_shared_storage && typeof window.etr_shared_storage.storageSetFallback === 'function') {
+                return window.etr_shared_storage.storageSetFallback(obj, cb);
             }
         } catch (e) { }
         if (window.etr_storage.storageSetFallback) return window.etr_storage.storageSetFallback(obj, cb);

@@ -94,6 +94,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const storageArea = resolveStorageArea('sync');
 
     const storageGetFallback = (keys, callback) => {
+        try {
+            if (window && window.etr_shared_storage && typeof window.etr_shared_storage.storageGetFallback === 'function') {
+                return window.etr_shared_storage.storageGetFallback(keys, callback);
+            }
+        } catch (e) { /* ignore */ }
+
         const result = {};
         if (typeof localStorage === 'undefined') {
             if (Array.isArray(keys)) {
@@ -123,13 +129,19 @@ document.addEventListener('DOMContentLoaded', () => {
         } else if (typeof keys === 'string') {
             result[keys] = readKey(keys, undefined);
         } else if (keys && typeof keys === 'object') {
-            Object.keys(keys).forEach((key) => { result[key] = readKey(key, keys[key]); });
+            Object.keys(keys).forEach((key) => { result[key] = readKey(keys, keys[key]); });
         }
 
         callback(result);
     };
 
     const storageSetFallback = (obj, callback) => {
+        try {
+            if (window && window.etr_shared_storage && typeof window.etr_shared_storage.storageSetFallback === 'function') {
+                return window.etr_shared_storage.storageSetFallback(obj, callback);
+            }
+        } catch (e) { /* ignore */ }
+
         try {
             if (typeof localStorage !== 'undefined') {
                 Object.keys(obj).forEach((key) => {

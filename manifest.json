@@ -25,6 +25,7 @@
             ],
             "js": [
                 "utils.js",
+                "shared_storage.js",
                 "storage.js",
                 "translate.js",
                 "ui/icon.js",

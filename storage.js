@@ -113,6 +113,12 @@
 
     function storageGetFallback(keys, callback) {
         try {
+            if (window && window.etr_shared_storage && typeof window.etr_shared_storage.storageGetFallback === 'function') {
+                return window.etr_shared_storage.storageGetFallback(keys, callback);
+            }
+        } catch (e) { /* ignore and fallback to local implementation below */ }
+
+        try {
             const result = {};
             if (typeof localStorage === 'undefined') {
                 if (Array.isArray(keys)) {
@@ -154,12 +160,18 @@
 
     function storageSetFallback(obj, callback) {
         try {
+            if (window && window.etr_shared_storage && typeof window.etr_shared_storage.storageSetFallback === 'function') {
+                return window.etr_shared_storage.storageSetFallback(obj, callback);
+            }
+        } catch (e) { /* ignore and fallback below */ }
+
+        try {
             if (typeof localStorage !== 'undefined') {
                 Object.keys(obj).forEach((key) => {
                     try {
                         localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(obj[key]));
                     } catch (err) {
-                        localStorage.setItem(STORAGE_PREFIX + key, String(obj[key]));
+                        try { localStorage.setItem(STORAGE_PREFIX + key, String(obj[key])); } catch (e) { /* ignore */ }
                     }
                 });
             }
