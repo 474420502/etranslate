@@ -29,6 +29,11 @@
                 "storage.js",
                 "translate.js",
                 "ui/icon.js",
+                "ui/tooltip_header.js",
+                "ui/tooltip_left.js",
+                "ui/tooltip_splitter.js",
+                "ui/tooltip_right.js",
+                "ui/tooltip_footer.js",
                 "ui/tooltip.js",
                 "content.js"
             ]

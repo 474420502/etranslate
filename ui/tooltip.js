@@ -3,6 +3,18 @@
     const utils = window.etr_utils || {};
     const storage = window.etr_storage || {};
     const translate = window.etr_translate || {};
+    const tooltipParts = window.etr_tooltip_parts || {};
+
+    const HeaderCls = tooltipParts.TooltipHeader || null;
+    const LeftPaneCls = tooltipParts.TooltipLeftPane || null;
+    const SplitterCls = tooltipParts.TooltipSplitter || null;
+    const RightPaneCls = tooltipParts.TooltipRightPane || null;
+    const FooterCls = tooltipParts.TooltipFooter || null;
+
+    if (!HeaderCls || !LeftPaneCls || !SplitterCls || !RightPaneCls || !FooterCls) {
+        console.warn('[etranslate] tooltip parts未加载，无法构建 UI');
+        return;
+    }
 
     const debounce = typeof utils.debounce === 'function'
         ? utils.debounce
@@ -20,10 +32,6 @@
     const resolveAnchorPoint = typeof utils.resolveAnchorPoint === 'function'
         ? utils.resolveAnchorPoint
         : (pt = {}) => ({ pageX: pt.pageX || 0, pageY: pt.pageY || 0 });
-    const getSelectionRect = typeof utils.getSelectionRect === 'function'
-        ? utils.getSelectionRect
-        : () => null;
-
     const storageGet = typeof storage.storageGet === 'function'
         ? storage.storageGet
         : (_area, _keys, cb) => cb && cb({});
@@ -41,15 +49,27 @@
     let savedLeftWidth = null;
     let savedLeftCollapsed = false;
     let isAutoTranslateEnabled = false;
+    // last width to restore when expanding
+    let lastLeftWidth = null;
 
     function loadSavedStateOnce() {
-        storageGet('sync', ['panelSize', 'panelPosition', 'leftPaneWidth', 'isAutoTranslateEnabled', 'leftPaneCollapsed'], (res) => {
+        // Load most UI state from sync (panel size/pos/left width). Load collapsed state from local only.
+        storageGet('sync', ['panelSize', 'panelPosition', 'leftPaneWidth', 'isAutoTranslateEnabled'], (res) => {
             try { if (res && res.panelSize && res.panelSize.width && res.panelSize.height) savedPanelSize = res.panelSize; } catch (e) { }
             try { if (res && res.panelPosition && typeof res.panelPosition.left === 'number' && typeof res.panelPosition.top === 'number') savedPanelPos = res.panelPosition; } catch (e) { }
             try { if (res && res.leftPaneWidth && typeof res.leftPaneWidth === 'number') savedLeftWidth = res.leftPaneWidth; } catch (e) { }
             try { isAutoTranslateEnabled = !!(res && res.isAutoTranslateEnabled); } catch (e) { isAutoTranslateEnabled = false; }
-            try { savedLeftCollapsed = !!(res && res.leftPaneCollapsed); } catch (e) { savedLeftCollapsed = false; }
         });
+
+        // leftPaneCollapsed should be stored locally only (do not sync)
+        try {
+            storageGet('local', ['leftPaneCollapsed'], (localRes) => {
+                try { savedLeftCollapsed = !!(localRes && localRes.leftPaneCollapsed); } catch (e) { savedLeftCollapsed = false; }
+            });
+        } catch (e) {
+            // fallback: attempt to read from sync if local fails
+            try { storageGet('sync', ['leftPaneCollapsed'], (res2) => { savedLeftCollapsed = !!(res2 && res2.leftPaneCollapsed); }); } catch (ee) { savedLeftCollapsed = false; }
+        }
     }
     loadSavedStateOnce();
 
@@ -62,8 +82,14 @@
     const persistLeftWidth = debounce((width) => {
         try { storageSet('sync', { leftPaneWidth: width }); } catch (err) { try { storageSetFallback({ leftPaneWidth: width }); } catch (ee) { } }
     }, 200);
+    // keep lastLeftWidth in sync
+    const persistLeftWidthAndRemember = (width) => {
+        if (typeof width === 'number' && width > 200) lastLeftWidth = Math.round(width);
+        persistLeftWidth(width);
+    };
+    // Persist collapsed state to local storage only (do not sync this preference)
     const persistLeftCollapsed = debounce((val) => {
-        try { storageSet('sync', { leftPaneCollapsed: !!val }); } catch (err) { try { storageSetFallback({ leftPaneCollapsed: !!val }); } catch (ee) { } }
+        try { storageSet('local', { leftPaneCollapsed: !!val }); } catch (err) { try { storageSetFallback({ leftPaneCollapsed: !!val }); } catch (ee) { } }
     }, 200);
 
     function injectStyles() {
@@ -74,14 +100,27 @@
         style.textContent = `
             #etranslate-panel { opacity: 0; transform: translateY(8px); transition: opacity 160ms ease, transform 160ms ease; }
             #etranslate-panel.etr-visible { opacity: 1; transform: translateY(0); }
-            #etranslate-panel .etr-tab-btn { border: none; background: transparent; color: rgba(240,240,240,0.82); font-size: 12px; padding: 8px 12px; cursor: pointer; border-radius: 6px; transition: background 0.18s ease, color 0.18s ease; }
+            #etranslate-panel .etr-tab-btn { border: none; background: transparent; color: rgba(240,240,240,0.82); font-size: 11px; padding: 6px 10px; cursor: pointer; border-radius: 6px; transition: background 0.18s ease, color 0.18s ease; }
             #etranslate-panel .etr-tab-btn[data-active="true"] { background: rgba(255,255,255,0.12); color: #fff; }
             #etranslate-panel .etr-tab-btn:hover { background: rgba(255,255,255,0.08); }
+            #etranslate-panel .etr-inline-bar { display:flex; align-items:center; gap:6px; padding:4px 8px; margin:0 -8px 10px -8px; border-bottom:1px solid rgba(255,255,255,0.06); flex-shrink:0; }
             #etranslate-panel .etr-splitter { position: relative; }
             #etranslate-panel .etr-splitter::after { content: ''; position: absolute; inset: 18px 2px; border-radius: 2px; background: rgba(255,255,255,0.18); opacity: 0; transition: opacity 0.18s ease; }
             #etranslate-panel .etr-splitter:hover::after { opacity: 1; }
+            /* left pane animated collapse */
+            #etranslate-panel .etr-left { transition: width 220ms cubic-bezier(.2,.9,.2,1), opacity 180ms ease; overflow: hidden; }
+            #etranslate-panel .etr-left.collapsed { width: 0 !important; opacity: 0; pointer-events: none; }
+            #etranslate-panel .etr-splitter { display:flex; align-items:center; justify-content:center; }
+            /* collapse button shares inline bar aesthetic */
+            #etranslate-panel .etr-collapse-btn { width:28px; height:28px; border-radius:8px; border:1px solid rgba(255,255,255,0.14); background:rgba(255,255,255,0.06); color: rgba(240,240,240,0.88); cursor:pointer; display:flex; align-items:center; justify-content:center; transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.18s ease; }
+            #etranslate-panel .etr-collapse-btn:hover,
+            #etranslate-panel .etr-collapse-btn:focus-visible { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.26); color:#fff; }
+            #etranslate-panel .etr-collapse-btn:active { transform: scale(0.94); }
+            #etranslate-panel .etr-collapse-btn:focus { outline: 2px solid rgba(76,143,255,0.32); outline-offset: 2px; }
+            #etranslate-panel .etr-collapse-btn svg { width:16px; height:16px; transition: transform 180ms cubic-bezier(.2,.9,.2,1); transform-origin: 50% 50%; }
             #etranslate-panel .etr-footer { font-size: 12px; }
-            #etranslate-panel .etr-info-row { font-size: 12px; color: rgba(220,220,230,0.6); padding-bottom: 6px; margin-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+            #etranslate-panel .etr-info-row { font-size: 12px; color: rgba(220,220,230,0.68); }
+            #etranslate-panel .etr-info-text { flex:1 1 auto; min-width:0; color: rgba(220,220,230,0.72); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
             #etranslate-panel .etr-result { scrollbar-width: thin; }
             #etranslate-panel .etr-result::-webkit-scrollbar { width: 8px; }
             #etranslate-panel .etr-result::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 8px; }
@@ -91,15 +130,6 @@
             #etranslate-panel button[disabled] { opacity: 0.5; cursor: not-allowed; }
         `;
         document.head.appendChild(style);
-    }
-
-    function setTabActive(tabButtons, views, target) {
-        Object.keys(tabButtons).forEach((key) => {
-            const isActive = key === target;
-            tabButtons[key].dataset.active = isActive ? 'true' : 'false';
-            tabButtons[key].setAttribute('aria-pressed', isActive ? 'true' : 'false');
-            views[key].style.display = isActive ? 'flex' : 'none';
-        });
     }
 
     function attachOutsideDismiss(panel, handler) {
@@ -154,274 +184,122 @@
             resize: both;
         `;
 
-        // Header
-        const header = document.createElement('div');
-        header.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:2px; padding:2px 3px; background:rgba(0,0,0,0.18); flex-shrink:0; cursor:grab;';
-        const headerTitleWrap = document.createElement('div');
-        headerTitleWrap.style.cssText = 'display:flex; align-items:center; gap:2px; font-weight:480; letter-spacing:0.4px;';
-        const headerIcon = document.createElement('span');
-        headerIcon.textContent = '译';
-        headerIcon.style.cssText = 'display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:6px; background:rgba(76,143,255,0.28); color:#dbe8ff; font-size:13px; font-weight:600;';
-        const headerTitle = document.createElement('span');
-        headerTitle.textContent = '划词翻译';
-        headerTitle.style.cssText = 'font-size:12px;';
-        headerTitleWrap.appendChild(headerIcon);
-        headerTitleWrap.appendChild(headerTitle);
+        const footerComponent = new FooterCls({ isAutoTranslateEnabled });
+        const footer = footerComponent.element;
+        const statusSpan = footerComponent.statusSpan;
+        const autoCheckbox = footerComponent.checkbox;
 
-        const closeBtn = document.createElement('button');
-        closeBtn.type = 'button';
-        closeBtn.innerHTML = '&times;';
-        closeBtn.style.cssText = 'border:none; background:transparent; color:rgba(255,255,255,0.72); font-size:22px; width:32px; height:32px; border-radius:8px; cursor:pointer; transition:background 0.18s ease, color 0.18s ease;';
-        closeBtn.addEventListener('mouseenter', () => { closeBtn.style.background = 'rgba(255,255,255,0.12)'; closeBtn.style.color = '#fff'; });
-        closeBtn.addEventListener('mouseleave', () => { closeBtn.style.background = 'transparent'; closeBtn.style.color = 'rgba(255,255,255,0.72)'; });
-        closeBtn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            if (onClose) onClose(); else _removePanelImpl();
+        const emitStatus = (info = {}) => {
+            try { footerComponent.setStatus(info); } catch (e) { }
+        };
+
+        const headerComponent = new HeaderCls({
+            onClose: () => { if (onClose) onClose(); else _removePanelImpl(); }
         });
+        const header = headerComponent.element;
+        const closeBtn = headerComponent.closeButton;
 
-        header.appendChild(headerTitleWrap);
-        header.appendChild(closeBtn);
+        const leftPaneComponent = new LeftPaneCls({
+            selectedText,
+            onStatus: emitStatus
+        });
+        const leftPane = leftPaneComponent.element;
+        const thinkScroll = leftPaneComponent.thinkPre;
 
-        // Main content area
+        const splitterComponent = new SplitterCls({
+            panelElement: panel,
+            leftPane: leftPaneComponent,
+            onWidthCommit: persistLeftWidthAndRemember,
+            onToggleRequest: (nextCollapsed) => setCollapsedState(nextCollapsed)
+        });
+        const splitter = splitterComponent.element;
+
+        const rightPaneComponent = new RightPaneCls({
+            onToggleCollapse: (nextCollapsed) => setCollapsedState(nextCollapsed)
+        });
+        const rightPane = rightPaneComponent.element;
+        const collapseInlineBtn = rightPaneComponent.collapseButton;
+        const infoText = rightPaneComponent.infoText;
+        const resultBlock = rightPaneComponent.resultBlock;
+
+        splitterComponent.setCollapsed(false);
+        rightPaneComponent.setCollapsed(false);
+
         const mainArea = document.createElement('div');
         mainArea.style.cssText = 'display:flex; flex:1 1 auto; min-height:0; position:relative;';
-
-        // Left pane with tabs
-        const leftPane = document.createElement('div');
-        leftPane.style.cssText = 'display:flex; flex-direction:column; min-width:220px; width:40%; max-width:60%; background:rgba(0,0,0,0.08); border-right:1px solid rgba(255,255,255,0.04);';
-
-        const tabBar = document.createElement('div');
-        tabBar.style.cssText = 'display:flex; gap:4px; padding:4px 6px; flex-shrink:0;';
-        const originalTab = document.createElement('button');
-        originalTab.className = 'etr-tab-btn';
-        originalTab.type = 'button';
-        originalTab.textContent = '原文';
-        originalTab.dataset.tab = 'original';
-        const thinkTab = document.createElement('button');
-        thinkTab.className = 'etr-tab-btn';
-        thinkTab.type = 'button';
-        thinkTab.textContent = 'Think';
-        thinkTab.dataset.tab = 'think';
-        tabBar.appendChild(originalTab);
-        tabBar.appendChild(thinkTab);
-
-        const tabViews = document.createElement('div');
-        tabViews.style.cssText = 'flex:1 1 auto; min-height:0; position:relative; display:flex;';
-
-        const originalView = document.createElement('div');
-        originalView.className = 'etr-original';
-        originalView.style.cssText = 'display:flex; flex-direction:column; flex:1 1 auto; min-height:0; padding:0 16px 16px;';
-        const originalScroll = document.createElement('div');
-        originalScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; padding:8px 4px 0; font-size:15px; line-height:1.68; color:#e6e9f0; white-space:pre-wrap; word-break:break-word;';
-        originalScroll.textContent = selectedText || '';
-        originalView.appendChild(originalScroll);
-
-        const thinkView = document.createElement('div');
-        thinkView.className = 'etr-think';
-        thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:0 16px 16px;';
-        const thinkToolbar = document.createElement('div');
-        thinkToolbar.style.cssText = 'display:flex; gap:4px; align-items:center; justify-content:flex-start; padding:4px 4px;';
-        const thinkCopyBtn = document.createElement('button');
-        thinkCopyBtn.type = 'button';
-        thinkCopyBtn.textContent = '复制';
-        thinkCopyBtn.style.cssText = 'padding:4px 8px; border-radius:6px; font-size:10px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.05); color:#fff; cursor:pointer;';
-        const thinkDownloadBtn = document.createElement('button');
-        thinkDownloadBtn.type = 'button';
-        thinkDownloadBtn.textContent = '下载日志';
-        thinkDownloadBtn.style.cssText = thinkCopyBtn.style.cssText;
-        thinkToolbar.appendChild(thinkCopyBtn);
-        thinkToolbar.appendChild(thinkDownloadBtn);
-
-        const thinkScroll = document.createElement('pre');
-        thinkScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; margin:0; padding:10px 4px; white-space:pre-wrap; word-break:break-word; font-size:13px; line-height:1.65; color:#d4d9e5; background:rgba(0,0,0,0.08); border-radius:8px;';
-        thinkScroll.textContent = '';
-        thinkView.appendChild(thinkToolbar);
-        thinkView.appendChild(thinkScroll);
-
-        tabViews.appendChild(originalView);
-        tabViews.appendChild(thinkView);
-
-        leftPane.appendChild(tabBar);
-        leftPane.appendChild(tabViews);
-
-        // Splitter
-        const splitter = document.createElement('div');
-        splitter.className = 'etr-splitter';
-        splitter.style.cssText = 'flex:0 0 6px; cursor:col-resize; background:linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02)); display:flex; align-items:center; justify-content:center;';
-        // collapse/expand button
-        const collapseBtn = document.createElement('button');
-        collapseBtn.type = 'button';
-        collapseBtn.title = '折叠/展开 左侧面板';
-        collapseBtn.ariaLabel = '折叠或展开左侧面板';
-        collapseBtn.style.cssText = 'width:28px;height:28px;border-radius:14px;border:none;background:rgba(0,0,0,0.12);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:12px;';
-        collapseBtn.textContent = '<';
-        splitter.appendChild(collapseBtn);
-
-        // Right pane
-        const rightPane = document.createElement('div');
-        rightPane.style.cssText = 'flex:1 1 auto; display:flex; flex-direction:column; min-width:0; padding:16px 18px 12px;';
-        const infoRow = document.createElement('div');
-        infoRow.className = 'etr-info-row';
-        infoRow.textContent = '';
-        const resultBlock = document.createElement('div');
-        resultBlock.className = 'etr-result';
-        resultBlock.style.cssText = 'flex:1 1 auto; overflow-y:auto; font-size:15px; line-height:1.74; white-space:pre-wrap; word-break:break-word; color:#f7f8fc; padding-right:4px;';
-        rightPane.appendChild(infoRow);
-        rightPane.appendChild(resultBlock);
 
         mainArea.appendChild(leftPane);
         mainArea.appendChild(splitter);
         mainArea.appendChild(rightPane);
 
-        // Footer
-        const footer = document.createElement('div');
-        footer.className = 'etr-footer';
-        footer.style.cssText = 'display:flex; align-items:center; gap:6px; padding:4px 6px; background:rgba(0,0,0,0.16); flex-shrink:0; border-top:1px solid rgba(255,255,255,0.04);';
-        const statusSpan = document.createElement('span');
-        statusSpan.style.cssText = 'flex:1 1 auto; color:#aeb7c6;';
-        const autoLabel = document.createElement('label');
-        autoLabel.style.cssText = 'display:flex; align-items:center; gap:4px; color:#d8dbe4; cursor:pointer; user-select:none; font-size:12px;';
-        const autoCheckbox = document.createElement('input');
-        autoCheckbox.type = 'checkbox';
-        autoCheckbox.checked = !!isAutoTranslateEnabled;
-        const autoLabelText = document.createElement('span');
-        autoLabelText.textContent = '自动翻译';
-        autoLabel.appendChild(autoCheckbox);
-        autoLabel.appendChild(autoLabelText);
-        footer.appendChild(statusSpan);
-        footer.appendChild(autoLabel);
-
-        // Assemble panel
         panel.appendChild(header);
         panel.appendChild(mainArea);
         panel.appendChild(footer);
         document.body.appendChild(panel);
 
-        // Tab behaviour
-        const tabButtons = { original: originalTab, think: thinkTab };
-        const views = { original: originalView, think: thinkView };
-        const activateTab = (tab) => setTabActive(tabButtons, views, tab);
-        originalTab.addEventListener('click', () => activateTab('original'));
-        thinkTab.addEventListener('click', () => activateTab('think'));
-        activateTab('original');
-
-        // Think toolbar actions
-        const updateThinkButtons = () => {
-            const hasThink = !!(thinkScroll.textContent && thinkScroll.textContent.trim().length > 0);
-            thinkCopyBtn.disabled = !hasThink;
-            thinkDownloadBtn.disabled = !hasThink;
+        panel._components = {
+            header: headerComponent,
+            left: leftPaneComponent,
+            splitter: splitterComponent,
+            right: rightPaneComponent,
+            footer: footerComponent
         };
-        updateThinkButtons();
-        thinkScroll._updateCopyBtn = updateThinkButtons;
-        thinkScroll._copyBtn = thinkCopyBtn;
-        thinkScroll._downloadBtn = thinkDownloadBtn;
-
-        thinkCopyBtn.addEventListener('click', async () => {
-            if (!thinkScroll.textContent) return;
-            try {
-                if (navigator.clipboard && navigator.clipboard.writeText) {
-                    await navigator.clipboard.writeText(thinkScroll.textContent);
-                } else {
-                    const ta = document.createElement('textarea');
-                    ta.value = thinkScroll.textContent;
-                    ta.style.position = 'fixed';
-                    ta.style.left = '-9999px';
-                    document.body.appendChild(ta);
-                    ta.select();
-                    document.execCommand('copy');
-                    ta.remove();
-                }
-                statusSpan.textContent = 'Think 内容已复制';
-                statusSpan.style.color = '#67e0a3';
-                setTimeout(() => { if (statusSpan.textContent === 'Think 内容已复制') { statusSpan.textContent = ''; statusSpan.style.color = '#aeb7c6'; } }, 1600);
-            } catch (err) {
-                statusSpan.textContent = '复制失败';
-                statusSpan.style.color = '#ff8080';
-            }
-        });
-
-        thinkDownloadBtn.addEventListener('click', () => {
-            if (!thinkScroll.textContent) return;
-            try {
-                const blob = new Blob([thinkScroll.textContent], { type: 'text/plain;charset=utf-8' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `etr-think-${Date.now()}.txt`;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                setTimeout(() => URL.revokeObjectURL(url), 1500);
-                statusSpan.textContent = 'Think 日志已下载';
-                statusSpan.style.color = '#67e0a3';
-                setTimeout(() => { if (statusSpan.textContent === 'Think 日志已下载') { statusSpan.textContent = ''; statusSpan.style.color = '#aeb7c6'; } }, 1600);
-            } catch (err) {
-                statusSpan.textContent = '下载失败';
-                statusSpan.style.color = '#ff8080';
-            }
-        });
-
-        // Splitter dragging
-        let splitterDragging = false;
-        let splitterStart = { x: 0, width: 0 };
-        const onSplitterPointerDown = (ev) => {
-            if (panel._leftCollapsed) return; // disable dragging when collapsed
-            splitterDragging = true;
-            splitterStart = { x: ev.clientX, width: leftPane.getBoundingClientRect().width };
-            document.addEventListener('pointermove', onSplitterPointerMove, true);
-            document.addEventListener('pointerup', onSplitterPointerUp, true);
-            ev.preventDefault();
-        };
-        const onSplitterPointerMove = (ev) => {
-            if (!splitterDragging) return;
-            const delta = ev.clientX - splitterStart.x;
-            const containerWidth = panel.getBoundingClientRect().width;
-            const newWidth = Math.min(Math.max(splitterStart.width + delta, 220), containerWidth - 260);
-            leftPane.style.width = `${newWidth}px`;
-            leftPane.style.flex = '0 0 auto';
-            persistLeftWidth(newWidth);
-        };
-        const onSplitterPointerUp = () => {
-            splitterDragging = false;
-            document.removeEventListener('pointermove', onSplitterPointerMove, true);
-            document.removeEventListener('pointerup', onSplitterPointerUp, true);
-        };
-        splitter.addEventListener('pointerdown', onSplitterPointerDown);
-        panel._splitterElement = splitter;
-        panel._splitterHandlers = { onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp };
 
         // collapse/expand behaviour
-        const setCollapsedState = (collapsed) => {
-            panel._leftCollapsed = !!collapsed;
-            if (panel._leftCollapsed) {
-                // hide left pane, increase splitter hit area
-                leftPane.style.display = 'none';
-                splitter.style.flex = '0 0 32px';
-                collapseBtn.textContent = '>';
-            } else {
-                leftPane.style.display = '';
-                splitter.style.flex = '0 0 6px';
-                // restore width if saved
-                if (typeof savedLeftWidth === 'number' && savedLeftWidth > 200) {
-                    leftPane.style.width = `${savedLeftWidth}px`;
-                    leftPane.style.flex = '0 0 auto';
+        let lastLeftWidth = (typeof savedLeftWidth === 'number' && savedLeftWidth > 200) ? savedLeftWidth : null;
+        if (typeof savedLeftWidth === 'number' && savedLeftWidth > 200) {
+            leftPaneComponent.applyWidth(savedLeftWidth);
+            leftPaneComponent.rememberWidth(savedLeftWidth);
+        }
+        function setCollapsedState(collapsed) {
+            const nextState = !!collapsed;
+            const previous = panel._leftCollapsed;
+            panel._leftCollapsed = nextState;
+            try { panel.setAttribute('aria-expanded', nextState ? 'false' : 'true'); } catch (e) { }
+            rightPaneComponent.setCollapsed(nextState);
+            splitterComponent.setCollapsed(nextState);
+            if (previous === nextState) {
+                if (nextState) {
+                    leftPaneComponent.setCollapsed(true, { preserveWidth: true });
                 } else {
-                    leftPane.style.width = '';
-                    leftPane.style.flex = '';
+                    leftPaneComponent.setCollapsed(false, { preserveWidth: true });
                 }
-                collapseBtn.textContent = '<';
+                persistLeftCollapsed(panel._leftCollapsed);
+                return;
+            }
+            if (nextState) {
+                try {
+                    const rectWidth = leftPaneComponent.getCurrentWidth();
+                    if (!lastLeftWidth || lastLeftWidth < 220) {
+                        lastLeftWidth = Math.round(rectWidth);
+                    }
+                    leftPaneComponent.rememberWidth(lastLeftWidth);
+                } catch (e) { }
+                leftPaneComponent.setCollapsed(true);
+                try { collapseInlineBtn.focus(); } catch (e) { }
+            } else {
+                const restoreWidth = (lastLeftWidth && lastLeftWidth > 200)
+                    ? lastLeftWidth
+                    : (typeof savedLeftWidth === 'number' && savedLeftWidth > 200 ? savedLeftWidth : null);
+                if (restoreWidth) {
+                    leftPaneComponent.applyWidth(restoreWidth);
+                    leftPaneComponent.rememberWidth(restoreWidth);
+                } else {
+                    leftPaneComponent.clearWidth();
+                }
+                leftPaneComponent.setCollapsed(false, { preserveWidth: true });
+                leftPaneComponent.focusFirstInteractive();
             }
             persistLeftCollapsed(panel._leftCollapsed);
-        };
+        }
 
-        collapseBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            setCollapsedState(!panel._leftCollapsed);
-        });
-
-        if (typeof savedLeftWidth === 'number' && savedLeftWidth > 200) {
-            leftPane.style.width = `${savedLeftWidth}px`;
-            leftPane.style.flex = '0 0 auto';
+        // apply saved collapsed state (if any) - read from local storage and apply when available
+        try {
+            storageGet('local', ['leftPaneCollapsed'], (localRes) => {
+                try { setCollapsedState(!!(localRes && localRes.leftPaneCollapsed)); } catch (e) { try { setCollapsedState(!!savedLeftCollapsed); } catch (ee) { } }
+            });
+        } catch (e) {
+            try { setCollapsedState(!!savedLeftCollapsed); } catch (ee) { }
         }
 
         // Panel dragging
@@ -530,7 +408,8 @@
         // Connect to translation module
         panel.resultBlock = resultBlock;
         panel.statusSpan = statusSpan;
-        panel._infoRow = infoRow;
+        // expose the compact info text element for translate module
+        panel._infoRow = infoText;
         panel.thinkPre = thinkScroll;
 
         const translateOpts = { thinkPre: thinkScroll };
@@ -583,15 +462,15 @@
         } catch (e) { }
 
         try {
-            if (existing._splitterHandlers) {
-                const { onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } = existing._splitterHandlers;
-                if (existing._splitterElement) {
-                    existing._splitterElement.removeEventListener('pointerdown', onSplitterPointerDown);
-                }
-                document.removeEventListener('pointermove', onSplitterPointerMove, true);
-                document.removeEventListener('pointerup', onSplitterPointerUp, true);
-                existing._splitterHandlers = null;
-                existing._splitterElement = null;
+            if (existing._components) {
+                Object.values(existing._components).forEach((comp) => {
+                    try {
+                        if (comp && typeof comp.destroy === 'function') {
+                            comp.destroy();
+                        }
+                    } catch (err) { }
+                });
+                existing._components = null;
             }
         } catch (e) { }
 

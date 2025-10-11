@@ -40,6 +40,7 @@
         let isHovering = false;
         let isExpanded = !!expanded;
         let clickHandler = null;
+        let clickListener = null;
 
         const applyRestState = () => {
             icon.style.background = isHovering ? 'hsla(212,72%,59%,0.72)' : 'hsla(212,72%,59%,0.55)';
@@ -77,8 +78,18 @@
         };
 
         const setClickHandler = (handler) => {
+            // remove previous listener if set
+            try {
+                if (clickListener) {
+                    icon.removeEventListener('click', clickListener);
+                    clickListener = null;
+                }
+            } catch (e) { }
             clickHandler = typeof handler === 'function' ? handler : null;
-            icon.onclick = clickHandler || null;
+            if (clickHandler) {
+                clickListener = (ev) => { try { clickHandler(ev); } catch (err) { console.warn('icon click handler error', err); } };
+                icon.addEventListener('click', clickListener);
+            }
         };
 
         const setPosition = (left, top) => {
@@ -94,7 +105,7 @@
             icon.removeEventListener('mouseover', handleMouseOver);
             icon.removeEventListener('mouseout', handleMouseOut);
             clickHandler = null;
-            icon.onclick = null;
+            try { if (clickListener) { icon.removeEventListener('click', clickListener); clickListener = null; } } catch (e) { }
             if (icon.parentNode) {
                 icon.parentNode.removeChild(icon);
             }

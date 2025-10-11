@@ -668,6 +668,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const enabled = (result.enableSelectionTooltip === undefined) ? true : !!result.enableSelectionTooltip;
                 enableSelectionTooltipCheckbox.checked = enabled;
             }
+            // no collapse label inputs to populate (labels are inline/static)
         } catch (e) { }
     });
 
@@ -741,6 +742,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 payload.enableSelectionTooltip = !!enableSelectionTooltipCheckbox.checked;
             }
         } catch (e) { }
+
+        // collapse button labels are inline/static now; nothing to persist
 
         storageSet(payload, () => {
             storageRemove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders', 'temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'], () => { });
