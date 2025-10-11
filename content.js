@@ -1,10 +1,12 @@
 // content.js - 划词翻译功能
 
-let currentTooltip = null;
+let currentIcon = null;
+let currentPanel = null;
 let isAutoTranslateEnabled = false; // 用于存储自动翻译开关的状态
 let enableSelectionTooltip = true; // 新增：是否在选中时显示 tooltip（允许仅右键触发翻译）
 let lastSelectionText = '';
-let pointerDownInsideTooltip = false;
+let pointerDownInsideUI = false;
+let currentIconMeta = null;
 
 // --- 新增控制参数 (用户确认需求) ---
 // 1) 选区稳定延迟: 避免无意快速划过触发
@@ -142,16 +144,15 @@ if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') 
             if (changes.isAutoTranslateEnabled) {
                 const newVal = !!changes.isAutoTranslateEnabled.newValue;
                 try { isAutoTranslateEnabled = newVal; } catch (e) { }
-                // if auto-translate was just enabled, expand current tooltip if present
-                try {
-                    if (newVal && currentTooltip && currentTooltip.dataset.isExpanded !== 'true') {
-                        if (currentTooltip.icon && typeof currentTooltip.icon.click === 'function') {
-                            currentTooltip.icon.click();
-                        } else if (currentTooltip.icon && typeof currentTooltip.icon.onclick === 'function') {
-                            currentTooltip.icon.onclick();
+                if (newVal && currentIcon && !currentPanel) {
+                    try {
+                        if (typeof currentIcon._handleClick === 'function') {
+                            currentIcon._handleClick();
+                        } else if (currentIcon.element && typeof currentIcon.element.click === 'function') {
+                            currentIcon.element.click();
                         }
-                    }
-                } catch (e) { console.warn('响应 isAutoTranslateEnabled 变化时出错:', e); }
+                    } catch (e) { console.warn('响应 isAutoTranslateEnabled 变化时出错:', e); }
+                }
             }
             if (changes.enableSelectionTooltip) {
                 try { enableSelectionTooltip = !!changes.enableSelectionTooltip.newValue; } catch (e) { }
@@ -160,51 +161,186 @@ if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') 
     });
 }
 
-// 创建翻译结果显示的 tooltip
-function createTooltip(selectedText, position, isExpanded = false) {
-    // delegate to UI module if available
-    try {
-        if (window.etr_ui && typeof window.etr_ui.createTooltip === 'function') {
-            const tip = window.etr_ui.createTooltip(selectedText, position, isExpanded);
-            try {
-                if (tip) {
-                    currentTooltip = tip;
-                }
-            } catch (e) { }
-            return tip;
-        }
-    } catch (e) { console.warn('createTooltip delegate failed', e); }
-    // fallback: no-op minimal tooltip to prevent crashes
-    removeTooltip();
-    const stub = document.createElement('div');
-    stub.id = 'etranslate-tooltip';
-    stub.dataset.selectedText = selectedText;
-    document.body.appendChild(stub);
-    currentTooltip = stub;
-    return stub;
-}
+const ICON_SIZE = 32;
+const ICON_MARGIN = 8;
 
-// 移除 tooltip
-function removeTooltip(options = {}) {
-    try {
-        if (window.etr_ui && typeof window.etr_ui.removeTooltip === 'function') {
-            const res = window.etr_ui.removeTooltip(options);
-            // ensure local reference cleared
-            try { currentTooltip = null; } catch (e) { }
-            return res;
-        }
-    } catch (e) { console.warn('removeTooltip delegate failed', e); }
-    // fallback
-    const { clearSelection = false } = options;
-    if (currentTooltip) {
-        try { currentTooltip.remove(); } catch (e) { }
-        currentTooltip = null;
+function dismissUI(options = {}) {
+    const { clearSelection = false } = options || {};
+
+    if (currentIcon) {
+        try { currentIcon.destroy(); } catch (e) { }
+        currentIcon = null;
     }
-    pointerDownInsideTooltip = false;
+
+    const panelToRemove = currentPanel;
+    currentPanel = null;
+    try {
+        if (panelToRemove && window.etr_ui && typeof window.etr_ui.removePanel === 'function') {
+            window.etr_ui.removePanel({ clearSelection: false });
+        } else if (panelToRemove && typeof panelToRemove.remove === 'function') {
+            panelToRemove.remove();
+        }
+    } catch (e) { console.warn('removePanel delegate failed', e); }
+
+    currentIconMeta = null;
+    pointerDownInsideUI = false;
+
     if (clearSelection) {
-        try { const s = window.getSelection(); if (s && typeof s.removeAllRanges === 'function') s.removeAllRanges(); } catch (e) { }
+        try {
+            const s = window.getSelection();
+            if (s && typeof s.removeAllRanges === 'function') s.removeAllRanges();
+        } catch (e) { }
         lastSelectionText = '';
     }
+}
+
+function computeIconPlacement(position) {
+    const anchor = resolveAnchorPoint ? resolveAnchorPoint(position || {}) : (position || { pageX: 0, pageY: 0 });
+    const iconHalf = ICON_SIZE / 2;
+    let left = (anchor.pageX || 0) - iconHalf;
+    let top = (anchor.pageY || 0) - iconHalf;
+
+    if (typeof getSelectionRect === 'function') {
+        const selectionRect = getSelectionRect();
+        if (selectionRect) {
+            const iconRect = { left, top, right: left + ICON_SIZE, bottom: top + ICON_SIZE };
+            const overlap = !(iconRect.right < selectionRect.left || iconRect.left > selectionRect.right || iconRect.bottom < selectionRect.top || iconRect.top > selectionRect.bottom);
+            if (overlap) {
+                const candidates = [
+                    { left: selectionRect.right + ICON_MARGIN, top: selectionRect.top },
+                    { left: selectionRect.left - ICON_SIZE - ICON_MARGIN, top: selectionRect.top },
+                    { left: selectionRect.left, top: selectionRect.top - ICON_SIZE - ICON_MARGIN },
+                    { left: selectionRect.left, top: selectionRect.bottom + ICON_MARGIN }
+                ];
+                let best = null;
+                for (const candidate of candidates) {
+                    const clamped = clampToViewport(candidate.left, candidate.top, ICON_SIZE, ICON_SIZE, ICON_MARGIN);
+                    const adjustment = Math.abs(clamped.left - candidate.left) + Math.abs(clamped.top - candidate.top);
+                    if (!best || adjustment < best.adjustment) {
+                        best = { left: clamped.left, top: clamped.top, adjustment };
+                        if (adjustment === 0) break;
+                    }
+                }
+                if (best) {
+                    left = best.left;
+                    top = best.top;
+                }
+            }
+        }
+    }
+
+    return clampToViewport(left, top, ICON_SIZE, ICON_SIZE, ICON_MARGIN);
+}
+
+function openTooltip(selectedText, position, options = {}) {
+    if (!selectedText || typeof selectedText !== 'string') return null;
+    if (!window.etr_ui) return null;
+
+    const { expandIcon = true } = options || {};
+    const createFn = (window.etr_ui && typeof window.etr_ui.createTooltip === 'function')
+        ? window.etr_ui.createTooltip
+        : (window.etr_ui && typeof window.etr_ui.createPanel === 'function')
+            ? window.etr_ui.createPanel
+            : null;
+
+    if (typeof createFn !== 'function') {
+        console.warn('Tooltip UI module not available.');
+        return null;
+    }
+
+    let anchor = position;
+    if (!anchor || typeof anchor.pageX !== 'number' || typeof anchor.pageY !== 'number') {
+        if (currentIconMeta && currentIconMeta.anchor) {
+            anchor = { ...currentIconMeta.anchor };
+        } else if (typeof getSelectionRect === 'function') {
+            const rect = getSelectionRect();
+            if (rect) {
+                anchor = { pageX: rect.left + rect.width / 2, pageY: rect.top };
+            }
+        }
+    }
+
+    const panel = createFn(selectedText, anchor, {
+        onClose: () => dismissUI({ clearSelection: false })
+    });
+
+    if (!panel) {
+        return null;
+    }
+
+    currentPanel = panel;
+
+    if (expandIcon && currentIcon && typeof currentIcon.setExpanded === 'function') {
+        currentIcon.setExpanded(true);
+    }
+
+    try { ensureUIVisible(); } catch (e) { }
+
+    return panel;
+}
+
+function showIcon(selectedText, position, { autoExpand } = {}) {
+    dismissUI({ clearSelection: false });
+
+    if (!window.etr_ui_icon || typeof window.etr_ui_icon.createIcon !== 'function') {
+        console.warn('etr_ui_icon module not available.');
+        return;
+    }
+
+    currentIcon = window.etr_ui_icon.createIcon({ expanded: false });
+    const iconElement = currentIcon && currentIcon.element;
+    if (!iconElement) {
+        currentIcon = null;
+        return;
+    }
+
+    try { document.body.appendChild(iconElement); } catch (e) { }
+
+    const placement = computeIconPlacement(position || {});
+    if (currentIcon && typeof currentIcon.setPosition === 'function') {
+        currentIcon.setPosition(placement.left, placement.top);
+    }
+    currentIconMeta = { placement, anchor: position ? { ...position } : null, selectedText };
+
+    const handleIconClick = () => {
+        if (currentPanel) return;
+        const panel = openTooltip(selectedText, position, { expandIcon: true });
+        if (!panel && currentIcon && typeof currentIcon.setExpanded === 'function') {
+            currentIcon.setExpanded(false);
+        }
+    };
+
+    currentIcon.setClickHandler(handleIconClick);
+    currentIcon._handleClick = handleIconClick;
+
+    const shouldAutoExpand = autoExpand !== undefined ? autoExpand : isAutoTranslateEnabled;
+    if (shouldAutoExpand) {
+        try { handleIconClick(); } catch (e) { console.warn('auto expand failed', e); }
+    }
+}
+
+function createTooltip(selectedText, position, forceExpand = false) {
+    if (!selectedText || typeof selectedText !== 'string') return null;
+
+    let anchor = position;
+    if (!anchor || typeof anchor.pageX !== 'number' || typeof anchor.pageY !== 'number') {
+        if (currentIconMeta && currentIconMeta.anchor) {
+            anchor = { ...currentIconMeta.anchor };
+        } else if (typeof getSelectionRect === 'function') {
+            const rect = getSelectionRect();
+            if (rect) {
+                anchor = { pageX: rect.left + rect.width / 2, pageY: rect.top };
+            }
+        }
+    }
+    if (!anchor) {
+        const { sx, sy, width, height } = typeof getViewportState === 'function' ? getViewportState() : { sx: window.scrollX || 0, sy: window.scrollY || 0, width: window.innerWidth || 0, height: window.innerHeight || 0 };
+        anchor = { pageX: sx + (width || window.innerWidth || 0) / 2, pageY: sy + (height || window.innerHeight || 0) / 3 };
+    }
+
+    showIcon(selectedText, anchor, { autoExpand: forceExpand });
+    ensureUIVisible();
+    return currentPanel;
 }
 
 // 调用翻译：使用 long-lived port 来接收流式增量消息
@@ -229,15 +365,15 @@ async function startTranslation(tooltip, opts = {}) {
 
 // 监听鼠标释放事件（划词结束）
 document.addEventListener('mouseup', async function (event) {
-    const startedInsideTooltip = pointerDownInsideTooltip;
-    pointerDownInsideTooltip = false;
+    const startedInsideUI = pointerDownInsideUI;
+    pointerDownInsideUI = false;
 
-    if (startedInsideTooltip) {
+    if (startedInsideUI) {
         return;
     }
 
     // 避免在 tooltip 内部选择或点击时触发新的 tooltip
-    if (event.target && event.target.closest && (event.target.closest('#etranslate-tooltip') || event.target.closest('#etranslate-panel'))) {
+    if (event.target && event.target.closest && (event.target.closest('#etranslate-icon') || event.target.closest('#etranslate-tooltip') || event.target.closest('#etranslate-panel'))) {
         return;
     }
 
@@ -298,21 +434,21 @@ document.addEventListener('mouseup', async function (event) {
             const duration = performance.now() - lastMousedownPosition.time;
             if (duration > MAX_SELECTION_TIME && !hasValidText) {
                 // 长时间拖拽/按住但没有得到有效选区，忽略以避免误触
-                removeTooltip({ clearSelection: true });
+                dismissUI({ clearSelection: true });
                 return;
             }
         } catch (e) { /* ignore timing errors */ }
     }
 
     if (!hasValidText) {
-        removeTooltip({ clearSelection: true });
+        dismissUI({ clearSelection: true });
         return;
     }
 
     // 长度限制
     if (selectedText.length > MAX_TRANSLATE_LENGTH) {
         // 超长直接不显示 tooltip（可改为轻提示）
-        removeTooltip({ clearSelection: false });
+        dismissUI({ clearSelection: false });
         return;
     }
 
@@ -332,7 +468,7 @@ document.addEventListener('mouseup', async function (event) {
                     try {
                         const allowAutoExpand = isAutoTranslateEnabled;
                         if (enableSelectionTooltip) {
-                            createTooltip(lastSelectionSnapshot, lastMouseupEventData, allowAutoExpand);
+                            showIcon(lastSelectionSnapshot, lastMouseupEventData, { autoExpand: allowAutoExpand });
                         }
                     } catch (e) { }
                 }
@@ -352,16 +488,17 @@ document.addEventListener('mouseup', async function (event) {
                 }
             }
             if (enableSelectionTooltip) {
-                createTooltip(selectedText, lastMouseupEventData, allowAutoExpand);
+                showIcon(selectedText, lastMouseupEventData, { autoExpand: allowAutoExpand });
             }
         } catch (e) { /* ignore */ }
     }, STABLE_DELAY_MS);
 });
 
 document.addEventListener('mousedown', function (event) {
-    const iconHit = event.target && event.target.closest && event.target.closest('#etranslate-tooltip');
+    const iconHit = event.target && event.target.closest && event.target.closest('#etranslate-icon');
     const panelHit = event.target && event.target.closest && event.target.closest('#etranslate-panel');
-    pointerDownInsideTooltip = !!(iconHit || panelHit);
+    const tooltipHit = event.target && event.target.closest && event.target.closest('#etranslate-tooltip');
+    pointerDownInsideUI = !!(iconHit || panelHit || tooltipHit);
     // 记录 mousedown 位置，用于容错检查
     lastMousedownPosition = { x: event.pageX, y: event.pageY, time: performance.now() };
     // If it's a right-click (button === 2), do not remove the tooltip or clear the selection,
@@ -369,123 +506,136 @@ document.addEventListener('mousedown', function (event) {
     if (event.button === 2) {
         return;
     }
-    if (pointerDownInsideTooltip) {
+    if (pointerDownInsideUI) {
         return;
     }
     // Do not clear the user's selection when dismissing the tooltip on mousedown,
     // to avoid interfering with normal click/focus behavior on the page.
-    removeTooltip({ clearSelection: false });
+    dismissUI({ clearSelection: false });
 });
 
 // 监听键盘事件，按 ESC 键移除 tooltip
 document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
-        removeTooltip({ clearSelection: true });
+        dismissUI({ clearSelection: true });
     }
 });
 
 // 页面卸载时清理
 window.addEventListener('beforeunload', () => {
-    removeTooltip({ clearSelection: false });
+    dismissUI({ clearSelection: false });
     if (selectionStableTimer) {
         clearTimeout(selectionStableTimer);
     }
 });
 
-const ensureTooltipVisible = debounce(() => {
-    if (!currentTooltip) return;
+const ensureUIVisible = debounce(() => {
     try {
-        const isExpanded = currentTooltip.dataset.isExpanded === 'true';
-        const targetRect = (isExpanded && currentTooltip.panel) ? currentTooltip.panel.getBoundingClientRect() : currentTooltip.getBoundingClientRect();
-        const width = targetRect.width || (isExpanded && currentTooltip.panel ? currentTooltip.panel.offsetWidth : 32) || 32;
-        const height = targetRect.height || (isExpanded && currentTooltip.panel ? currentTooltip.panel.offsetHeight : 32) || 32;
-        const margin = isExpanded ? 12 : 8;
-        const { sx, sy } = getViewportState();
-        const left = targetRect.left + sx;
-        const top = targetRect.top + sy;
-        const clamped = clampToViewport(left, top, width, height, margin);
-        if (isExpanded && currentTooltip.panel) {
-            currentTooltip.panel.style.left = clamped.left + 'px';
-            currentTooltip.panel.style.top = clamped.top + 'px';
-        } else {
-            currentTooltip.style.left = clamped.left + 'px';
-            currentTooltip.style.top = clamped.top + 'px';
+        if (currentPanel && document.body.contains(currentPanel)) {
+            const rect = currentPanel.getBoundingClientRect();
+            const width = rect.width || currentPanel.offsetWidth || 360;
+            const height = rect.height || currentPanel.offsetHeight || 240;
+            const { sx, sy } = getViewportState();
+            const left = rect.left + sx;
+            const top = rect.top + sy;
+            const clamped = clampToViewport(left, top, width, height, 12);
+            if (clamped.left !== left || clamped.top !== top) {
+                currentPanel.style.left = clamped.left + 'px';
+                currentPanel.style.top = clamped.top + 'px';
+            }
+        }
+
+        if (currentIcon && currentIcon.element && document.body.contains(currentIcon.element)) {
+            const iconRect = currentIcon.element.getBoundingClientRect();
+            const { sx, sy } = getViewportState();
+            const iconLeft = iconRect.left + sx;
+            const iconTop = iconRect.top + sy;
+            const clampedIcon = clampToViewport(iconLeft, iconTop, ICON_SIZE, ICON_SIZE, ICON_MARGIN);
+            if (clampedIcon.left !== iconLeft || clampedIcon.top !== iconTop) {
+                if (typeof currentIcon.setPosition === 'function') {
+                    currentIcon.setPosition(clampedIcon.left, clampedIcon.top);
+                }
+                if (currentIconMeta) currentIconMeta.placement = clampedIcon;
+            }
         }
     } catch (err) { /* ignore */ }
 }, 80);
 
-window.addEventListener('resize', ensureTooltipVisible);
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    try {
-        if (!msg || !msg.action) return;
+window.addEventListener('resize', ensureUIVisible);
+window.addEventListener('scroll', ensureUIVisible, true);
+if (typeof chrome !== 'undefined' && chrome && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+        try {
+            if (!msg || !msg.action) return;
 
-        if (msg.action === 'etr_copy') {
-            const type = msg.type || 'translation';
+            if (msg.action === 'etr_copy') {
+                const type = msg.type || 'translation';
 
-            const doCopy = async (txt) => {
-                if (!txt) return false;
-                try {
-                    if (navigator.clipboard && navigator.clipboard.writeText) {
-                        await navigator.clipboard.writeText(txt);
-                    } else {
-                        const ta = document.createElement('textarea');
-                        ta.value = txt;
-                        ta.style.position = 'fixed'; ta.style.left = '-9999px';
-                        document.body.appendChild(ta);
-                        ta.select();
-                        document.execCommand('copy');
-                        ta.remove();
+                const doCopy = async (txt) => {
+                    if (!txt) return false;
+                    try {
+                        if (navigator.clipboard && navigator.clipboard.writeText) {
+                            await navigator.clipboard.writeText(txt);
+                        } else {
+                            const ta = document.createElement('textarea');
+                            ta.value = txt;
+                            ta.style.position = 'fixed'; ta.style.left = '-9999px';
+                            document.body.appendChild(ta);
+                            ta.select();
+                            document.execCommand('copy');
+                            ta.remove();
+                        }
+                        return true;
+                    } catch (e) {
+                        return false;
                     }
+                };
+
+                if (type === 'translation') {
+                    let txt = '';
+                    if (currentPanel && currentPanel.resultBlock && currentPanel.resultBlock.textContent && currentPanel.resultBlock.textContent.trim().length > 0) {
+                        txt = currentPanel.resultBlock.textContent;
+                    } else {
+                        const sel = window.getSelection();
+                        txt = sel ? sel.toString() : '';
+                    }
+                    doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
                     return true;
-                } catch (e) {
-                    return false;
                 }
-            };
 
-            if (type === 'translation') {
-                let txt = '';
-                if (currentTooltip && currentTooltip.resultBlock && currentTooltip.resultBlock.textContent && currentTooltip.resultBlock.textContent.trim().length > 0) {
-                    txt = currentTooltip.resultBlock.textContent;
-                } else {
+                if (type === 'original') {
                     const sel = window.getSelection();
-                    txt = sel ? sel.toString() : '';
-                }
-                doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
-                return true;
-            }
-
-            if (type === 'original') {
-                const sel = window.getSelection();
-                const txt = sel ? sel.toString() : '';
-                doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
-                return true;
-            }
-            return;
-        }
-
-        if (msg.action === 'etr_translate_selection') {
-            const rawText = typeof msg.text === 'string' ? msg.text : '';
-            let text = rawText.trim();
-            if (!text) {
-                text = getSelectedText();
-            }
-            if (!text) {
-                if (typeof sendResponse === 'function') {
-                    sendResponse({ ok: false, error: 'empty-selection' });
+                    const txt = sel ? sel.toString() : '';
+                    doCopy(txt).then((ok) => sendResponse({ ok })).catch(() => sendResponse({ ok: false }));
+                    return true;
                 }
                 return;
             }
 
-            const anchor = lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number'
-                ? { pageX: lastMouse.x, pageY: lastMouse.y }
-                : null;
-            createTooltip(text, anchor, true);
-            if (typeof sendResponse === 'function') {
-                sendResponse({ ok: true });
+            if (msg.action === 'etr_translate_selection') {
+                const rawText = typeof msg.text === 'string' ? msg.text : '';
+                let text = rawText.trim();
+                if (!text) {
+                    text = getSelectedText();
+                }
+                if (!text) {
+                    if (typeof sendResponse === 'function') {
+                        sendResponse({ ok: false, error: 'empty-selection' });
+                    }
+                    return;
+                }
+
+                const anchor = lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number'
+                    ? { pageX: lastMouse.x, pageY: lastMouse.y }
+                    : null;
+                createTooltip(text, anchor, true);
+                if (typeof sendResponse === 'function') {
+                    sendResponse({ ok: true });
+                }
+                return;
             }
-            return;
+        } catch (e) {
+            // ignore
         }
-    } catch (e) {
-        // ignore
-    }
-});
+    });
+}

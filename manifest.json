@@ -27,6 +27,7 @@
                 "utils.js",
                 "storage.js",
                 "translate.js",
+                "ui/icon.js",
                 "ui/tooltip.js",
                 "content.js"
             ]
