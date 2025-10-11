@@ -237,7 +237,7 @@ document.addEventListener('mouseup', async function (event) {
     }
 
     // 避免在 tooltip 内部选择或点击时触发新的 tooltip
-    if (event.target && event.target.closest && event.target.closest('#etranslate-tooltip')) {
+    if (event.target && event.target.closest && (event.target.closest('#etranslate-tooltip') || event.target.closest('#etranslate-panel'))) {
         return;
     }
 
@@ -359,7 +359,9 @@ document.addEventListener('mouseup', async function (event) {
 });
 
 document.addEventListener('mousedown', function (event) {
-    pointerDownInsideTooltip = !!(event.target && event.target.closest && event.target.closest('#etranslate-tooltip'));
+    const iconHit = event.target && event.target.closest && event.target.closest('#etranslate-tooltip');
+    const panelHit = event.target && event.target.closest && event.target.closest('#etranslate-panel');
+    pointerDownInsideTooltip = !!(iconHit || panelHit);
     // 记录 mousedown 位置，用于容错检查
     lastMousedownPosition = { x: event.pageX, y: event.pageY, time: performance.now() };
     // If it's a right-click (button === 2), do not remove the tooltip or clear the selection,
@@ -393,17 +395,22 @@ window.addEventListener('beforeunload', () => {
 const ensureTooltipVisible = debounce(() => {
     if (!currentTooltip) return;
     try {
-        const rect = currentTooltip.getBoundingClientRect();
         const isExpanded = currentTooltip.dataset.isExpanded === 'true';
-        const width = rect.width || (isExpanded && currentTooltip.panel ? currentTooltip.panel.offsetWidth : 32) || 32;
-        const height = rect.height || (isExpanded && currentTooltip.panel ? currentTooltip.panel.offsetHeight : 32) || 32;
+        const targetRect = (isExpanded && currentTooltip.panel) ? currentTooltip.panel.getBoundingClientRect() : currentTooltip.getBoundingClientRect();
+        const width = targetRect.width || (isExpanded && currentTooltip.panel ? currentTooltip.panel.offsetWidth : 32) || 32;
+        const height = targetRect.height || (isExpanded && currentTooltip.panel ? currentTooltip.panel.offsetHeight : 32) || 32;
         const margin = isExpanded ? 12 : 8;
         const { sx, sy } = getViewportState();
-        const left = rect.left + sx;
-        const top = rect.top + sy;
+        const left = targetRect.left + sx;
+        const top = targetRect.top + sy;
         const clamped = clampToViewport(left, top, width, height, margin);
-        currentTooltip.style.left = clamped.left + 'px';
-        currentTooltip.style.top = clamped.top + 'px';
+        if (isExpanded && currentTooltip.panel) {
+            currentTooltip.panel.style.left = clamped.left + 'px';
+            currentTooltip.panel.style.top = clamped.top + 'px';
+        } else {
+            currentTooltip.style.left = clamped.left + 'px';
+            currentTooltip.style.top = clamped.top + 'px';
+        }
     } catch (err) { /* ignore */ }
 }, 80);
 
