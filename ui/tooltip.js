@@ -39,14 +39,16 @@
     let savedPanelSize = { width: 720, height: 480 };
     let savedPanelPos = null;
     let savedLeftWidth = null;
+    let savedLeftCollapsed = false;
     let isAutoTranslateEnabled = false;
 
     function loadSavedStateOnce() {
-        storageGet('sync', ['panelSize', 'panelPosition', 'leftPaneWidth', 'isAutoTranslateEnabled'], (res) => {
+        storageGet('sync', ['panelSize', 'panelPosition', 'leftPaneWidth', 'isAutoTranslateEnabled', 'leftPaneCollapsed'], (res) => {
             try { if (res && res.panelSize && res.panelSize.width && res.panelSize.height) savedPanelSize = res.panelSize; } catch (e) { }
             try { if (res && res.panelPosition && typeof res.panelPosition.left === 'number' && typeof res.panelPosition.top === 'number') savedPanelPos = res.panelPosition; } catch (e) { }
             try { if (res && res.leftPaneWidth && typeof res.leftPaneWidth === 'number') savedLeftWidth = res.leftPaneWidth; } catch (e) { }
             try { isAutoTranslateEnabled = !!(res && res.isAutoTranslateEnabled); } catch (e) { isAutoTranslateEnabled = false; }
+            try { savedLeftCollapsed = !!(res && res.leftPaneCollapsed); } catch (e) { savedLeftCollapsed = false; }
         });
     }
     loadSavedStateOnce();
@@ -59,6 +61,9 @@
     }, 180);
     const persistLeftWidth = debounce((width) => {
         try { storageSet('sync', { leftPaneWidth: width }); } catch (err) { try { storageSetFallback({ leftPaneWidth: width }); } catch (ee) { } }
+    }, 200);
+    const persistLeftCollapsed = debounce((val) => {
+        try { storageSet('sync', { leftPaneCollapsed: !!val }); } catch (err) { try { storageSetFallback({ leftPaneCollapsed: !!val }); } catch (ee) { } }
     }, 200);
 
     function injectStyles() {
@@ -243,6 +248,14 @@
         const splitter = document.createElement('div');
         splitter.className = 'etr-splitter';
         splitter.style.cssText = 'flex:0 0 6px; cursor:col-resize; background:linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02)); display:flex; align-items:center; justify-content:center;';
+        // collapse/expand button
+        const collapseBtn = document.createElement('button');
+        collapseBtn.type = 'button';
+        collapseBtn.title = '折叠/展开 左侧面板';
+        collapseBtn.ariaLabel = '折叠或展开左侧面板';
+        collapseBtn.style.cssText = 'width:28px;height:28px;border-radius:14px;border:none;background:rgba(0,0,0,0.12);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;font-size:12px;';
+        collapseBtn.textContent = '<';
+        splitter.appendChild(collapseBtn);
 
         // Right pane
         const rightPane = document.createElement('div');
@@ -352,6 +365,7 @@
         let splitterDragging = false;
         let splitterStart = { x: 0, width: 0 };
         const onSplitterPointerDown = (ev) => {
+            if (panel._leftCollapsed) return; // disable dragging when collapsed
             splitterDragging = true;
             splitterStart = { x: ev.clientX, width: leftPane.getBoundingClientRect().width };
             document.addEventListener('pointermove', onSplitterPointerMove, true);
@@ -375,6 +389,35 @@
         splitter.addEventListener('pointerdown', onSplitterPointerDown);
         panel._splitterElement = splitter;
         panel._splitterHandlers = { onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp };
+
+        // collapse/expand behaviour
+        const setCollapsedState = (collapsed) => {
+            panel._leftCollapsed = !!collapsed;
+            if (panel._leftCollapsed) {
+                // hide left pane, increase splitter hit area
+                leftPane.style.display = 'none';
+                splitter.style.flex = '0 0 32px';
+                collapseBtn.textContent = '>';
+            } else {
+                leftPane.style.display = '';
+                splitter.style.flex = '0 0 6px';
+                // restore width if saved
+                if (typeof savedLeftWidth === 'number' && savedLeftWidth > 200) {
+                    leftPane.style.width = `${savedLeftWidth}px`;
+                    leftPane.style.flex = '0 0 auto';
+                } else {
+                    leftPane.style.width = '';
+                    leftPane.style.flex = '';
+                }
+                collapseBtn.textContent = '<';
+            }
+            persistLeftCollapsed(panel._leftCollapsed);
+        };
+
+        collapseBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setCollapsedState(!panel._leftCollapsed);
+        });
 
         if (typeof savedLeftWidth === 'number' && savedLeftWidth > 200) {
             leftPane.style.width = `${savedLeftWidth}px`;
