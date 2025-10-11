@@ -1,0 +1,279 @@
+// ui/tooltip_left.js - 左侧原文 / Think 面板
+(function () {
+    class TooltipLeftPane {
+        constructor({
+            selectedText = '',
+            onTabChange,
+            onStatus,
+            onThinkContentChange
+        } = {}) {
+            this._callbacks = {
+                onTabChange: typeof onTabChange === 'function' ? onTabChange : null,
+                onStatus: typeof onStatus === 'function' ? onStatus : null,
+                onThinkContentChange: typeof onThinkContentChange === 'function' ? onThinkContentChange : null
+            };
+
+            this._collapsed = false;
+            this._lastKnownWidth = null;
+
+            this._root = document.createElement('div');
+            this._root.className = 'etr-left';
+            // keep an explicit original min-width so we can restore it after collapsing
+            this._root.style.cssText = 'display:flex; flex-direction:column; min-width:220px; width:40%; max-width:60%; background:rgba(0,0,0,0.08); border-right:1px solid rgba(255,255,255,0.04);';
+            this._originalMinWidth = '220px';
+
+            // Tab bar: use same horizontal padding as right pane so edges align; add bottom divider
+            // Use negative horizontal margins to let the underline span to the panel edges while keeping tab content padded
+            this._tabBar = document.createElement('div');
+            this._tabBar.className = 'etr-tab-bar etr-inline-bar';
+
+            this._tabs = {
+                original: this._createTabButton('原文', 'original'),
+                think: this._createTabButton('Think', 'think')
+            };
+            this._tabBar.appendChild(this._tabs.original);
+            this._tabBar.appendChild(this._tabs.think);
+
+            this._tabViews = document.createElement('div');
+            this._tabViews.style.cssText = 'flex:1 1 auto; min-height:0; position:relative; display:flex;';
+
+            this._originalView = document.createElement('div');
+            this._originalView.className = 'etr-original';
+            this._originalView.style.cssText = 'display:flex; flex-direction:column; flex:1 1 auto; min-height:0; padding:8px 8px 16px;';
+            this._originalScroll = document.createElement('div');
+            this._originalScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; padding:4px 0 0; font-size:15px; line-height:1.68; color:#e6e9f0; white-space:pre-wrap; word-break:break-word;';
+            this._originalScroll.textContent = selectedText || '';
+            this._originalView.appendChild(this._originalScroll);
+
+            this._thinkView = document.createElement('div');
+            this._thinkView.className = 'etr-think';
+            this._thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:4px 8px 12px;';
+
+            this._thinkToolbar = document.createElement('div');
+            this._thinkToolbar.style.cssText = 'display:flex; gap:6px; align-items:center; justify-content:flex-start; padding:2px 0 4px;';
+
+            this._thinkCopyBtn = this._createToolbarBtn('复制');
+            this._thinkDownloadBtn = this._createToolbarBtn('下载日志');
+
+            this._thinkToolbar.appendChild(this._thinkCopyBtn);
+            this._thinkToolbar.appendChild(this._thinkDownloadBtn);
+
+            this._thinkScroll = document.createElement('pre');
+            this._thinkScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; margin:0; padding:8px 4px 10px; white-space:pre-wrap; word-break:break-word; font-size:13px; line-height:1.65; color:#d4d9e5; background:rgba(0,0,0,0.08); border-radius:8px;';
+            this._thinkScroll.textContent = '';
+
+            this._thinkView.appendChild(this._thinkToolbar);
+            this._thinkView.appendChild(this._thinkScroll);
+
+            this._tabViews.appendChild(this._originalView);
+            this._tabViews.appendChild(this._thinkView);
+
+            this._root.appendChild(this._tabBar);
+            this._root.appendChild(this._tabViews);
+
+            this._bindEvents();
+            this.setActiveTab('original');
+            this._updateThinkButtons();
+
+            // expose helpers for translation module compatibility
+            this._thinkScroll._updateCopyBtn = () => this._updateThinkButtons();
+            this._thinkScroll._copyBtn = this._thinkCopyBtn;
+            this._thinkScroll._downloadBtn = this._thinkDownloadBtn;
+        }
+
+        _createTabButton(label, key) {
+            const btn = document.createElement('button');
+            btn.className = 'etr-tab-btn';
+            btn.type = 'button';
+            btn.textContent = label;
+            btn.dataset.tab = key;
+            btn.setAttribute('aria-pressed', 'false');
+            return btn;
+        }
+
+        _createToolbarBtn(label) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.textContent = label;
+            btn.style.cssText = 'padding:4px 8px; border-radius:6px; font-size:10px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.05); color:#fff; cursor:pointer;';
+            btn.disabled = true;
+            return btn;
+        }
+
+        _bindEvents() {
+            this._onTabClick = (ev) => {
+                const key = ev.currentTarget.dataset.tab;
+                this.setActiveTab(key);
+            };
+            this._tabs.original.addEventListener('click', this._onTabClick);
+            this._tabs.think.addEventListener('click', this._onTabClick);
+
+            this._onCopyClick = async () => {
+                if (!this._thinkScroll.textContent) return;
+                try {
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        await navigator.clipboard.writeText(this._thinkScroll.textContent);
+                    } else {
+                        const ta = document.createElement('textarea');
+                        ta.value = this._thinkScroll.textContent;
+                        ta.style.position = 'fixed';
+                        ta.style.left = '-9999px';
+                        document.body.appendChild(ta);
+                        ta.select();
+                        document.execCommand('copy');
+                        ta.remove();
+                    }
+                    this._reportStatus({ text: 'Think 内容已复制', color: '#67e0a3', timeout: 1600 });
+                } catch (err) {
+                    this._reportStatus({ text: '复制失败', color: '#ff8080', timeout: 1600 });
+                }
+            };
+            this._thinkCopyBtn.addEventListener('click', this._onCopyClick);
+
+            this._onDownloadClick = () => {
+                if (!this._thinkScroll.textContent) return;
+                try {
+                    const blob = new Blob([this._thinkScroll.textContent], { type: 'text/plain;charset=utf-8' });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `etr-think-${Date.now()}.txt`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => URL.revokeObjectURL(url), 1500);
+                    this._reportStatus({ text: 'Think 日志已下载', color: '#67e0a3', timeout: 1600 });
+                } catch (err) {
+                    this._reportStatus({ text: '下载失败', color: '#ff8080', timeout: 1600 });
+                }
+            };
+            this._thinkDownloadBtn.addEventListener('click', this._onDownloadClick);
+        }
+
+        _reportStatus(info) {
+            if (this._callbacks.onStatus) {
+                this._callbacks.onStatus(info);
+            }
+        }
+
+        _updateThinkButtons() {
+            const hasThink = !!(this._thinkScroll.textContent && this._thinkScroll.textContent.trim().length > 0);
+            this._thinkCopyBtn.disabled = !hasThink;
+            this._thinkDownloadBtn.disabled = !hasThink;
+            if (this._callbacks.onThinkContentChange) {
+                this._callbacks.onThinkContentChange(hasThink);
+            }
+        }
+
+        setActiveTab(tabKey) {
+            const target = tabKey === 'think' ? 'think' : 'original';
+            Object.keys(this._tabs).forEach((key) => {
+                const isActive = key === target;
+                this._tabs[key].dataset.active = isActive ? 'true' : 'false';
+                this._tabs[key].setAttribute('aria-pressed', isActive ? 'true' : 'false');
+                if (key === 'original') {
+                    this._originalView.style.display = isActive ? 'flex' : 'none';
+                } else if (key === 'think') {
+                    this._thinkView.style.display = isActive ? 'flex' : 'none';
+                }
+            });
+            if (this._callbacks.onTabChange) {
+                this._callbacks.onTabChange(target);
+            }
+        }
+
+        setCollapsed(collapsed, { preserveWidth = false } = {}) {
+            this._collapsed = !!collapsed;
+            if (this._collapsed) {
+                if (!preserveWidth) {
+                    this._lastKnownWidth = this.getCurrentWidth();
+                }
+                // allow width:0 to take effect by removing min-width constraint
+                try { this._root.style.minWidth = '0px'; } catch (e) { }
+                this._root.classList.add('collapsed');
+            } else {
+                this._root.classList.remove('collapsed');
+                // restore original min-width so layout constraints return
+                try { this._root.style.minWidth = this._originalMinWidth || ''; } catch (e) { }
+                if (this._lastKnownWidth && this._lastKnownWidth > 200) {
+                    this.applyWidth(this._lastKnownWidth);
+                } else {
+                    this.clearWidth();
+                }
+            }
+        }
+
+        applyWidth(width) {
+            if (typeof width !== 'number' || Number.isNaN(width)) return;
+            const rounded = Math.round(width);
+            this._root.style.width = `${rounded}px`;
+            this._root.style.flex = '0 0 auto';
+            if (rounded > 200) {
+                this._lastKnownWidth = rounded;
+            }
+        }
+
+        clearWidth() {
+            this._root.style.width = '';
+            this._root.style.flex = '';
+        }
+
+        rememberWidth(width) {
+            if (typeof width === 'number' && width > 200) {
+                this._lastKnownWidth = Math.round(width);
+            }
+        }
+
+        getLastWidth() {
+            return this._lastKnownWidth;
+        }
+
+        getCurrentWidth() {
+            try {
+                return this._root.getBoundingClientRect().width;
+            } catch (e) {
+                return this._lastKnownWidth || 240;
+            }
+        }
+
+        focusFirstInteractive() {
+            try {
+                const target = this._root.querySelector('button, [tabindex], input, textarea');
+                if (target && typeof target.focus === 'function') {
+                    target.focus();
+                }
+            } catch (e) { }
+        }
+
+        setThinkContent(text = '') {
+            this._thinkScroll.textContent = text;
+            this._updateThinkButtons();
+        }
+
+        get thinkPre() {
+            return this._thinkScroll;
+        }
+
+        get originalContainer() {
+            return this._originalScroll;
+        }
+
+        get element() {
+            return this._root;
+        }
+
+        destroy() {
+            this._tabs.original.removeEventListener('click', this._onTabClick);
+            this._tabs.think.removeEventListener('click', this._onTabClick);
+            this._thinkCopyBtn.removeEventListener('click', this._onCopyClick);
+            this._thinkDownloadBtn.removeEventListener('click', this._onDownloadClick);
+            this._thinkScroll._updateCopyBtn = null;
+            this._thinkScroll._copyBtn = null;
+            this._thinkScroll._downloadBtn = null;
+            this._callbacks = {};
+        }
+    }
+
+    window.etr_tooltip_parts = window.etr_tooltip_parts || {};
+    window.etr_tooltip_parts.TooltipLeftPane = TooltipLeftPane;
+})();

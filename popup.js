@@ -22,6 +22,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const topPInput = document.getElementById('top_p');
     const numCtxInput = document.getElementById('num_ctx');
     const numPredictInput = document.getElementById('num_predict');
+    const promptTemplateTextarea = document.getElementById('promptTemplate');
+    const promptTemplateResetButton = document.getElementById('promptTemplateReset');
 
     const DEFAULT_BASE = 'http://localhost:11434';
     const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
@@ -30,6 +32,14 @@ document.addEventListener('DOMContentLoaded', () => {
     const DEFAULT_SERVICE_TYPE = 'ollama';
     const DEFAULT_SOURCE_LANG = 'zh';
     const DEFAULT_TARGET_LANG = 'en';
+    const DEFAULT_PROMPT_TEMPLATE = [
+        'Translator is a professional translator.',
+        'Identify the input language automatically.',
+        'Only output the translated text without additional explanation.',
+        'Translate to Target Language Perfectly: {{targetLangName}}',
+        'Source text:',
+        '{{text}}'
+    ].join('\n');
 
     const createDefaultOllamaSettings = () => ({
         model: FALLBACK_MODELS[0],
@@ -63,6 +73,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ollama: createDefaultOllamaSettings(),
         openai: createDefaultOpenAISettings()
     };
+
 
     let enableSelectionTooltipCheckbox = null;
 
@@ -399,6 +410,11 @@ document.addEventListener('DOMContentLoaded', () => {
         return num;
     };
 
+    const sanitizePromptTemplate = (value) => {
+        if (typeof value !== 'string') return '';
+        return value.replace(/\r\n/g, '\n');
+    };
+
     const normalizeServiceGenerationParams = (settings, defaults) => {
         const base = defaults || {};
         const normalized = Object.assign({}, settings);
@@ -580,6 +596,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'openaiSettings',
         'isAutoTranslateEnabled',
         'enableSelectionTooltip',
+        'promptTemplate',
         'model',
         'apiEndpoint',
         'apiKey',
@@ -670,6 +687,17 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             // no collapse label inputs to populate (labels are inline/static)
         } catch (e) { }
+
+        if (promptTemplateTextarea) {
+            const storedTemplate = typeof result.promptTemplate === 'string'
+                ? sanitizePromptTemplate(result.promptTemplate)
+                : '';
+            if (storedTemplate) {
+                promptTemplateTextarea.value = storedTemplate;
+            } else {
+                promptTemplateTextarea.value = DEFAULT_PROMPT_TEMPLATE;
+            }
+        }
     });
 
     saveButton.addEventListener('click', () => {
@@ -736,6 +764,8 @@ document.addEventListener('DOMContentLoaded', () => {
             openaiSettings: openaiToSave
         };
 
+        const removalKeys = ['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders', 'temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'];
+
         // include tooltip enable setting
         try {
             if (enableSelectionTooltipCheckbox) {
@@ -743,10 +773,22 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         } catch (e) { }
 
+        if (promptTemplateTextarea) {
+            const sanitizedValue = sanitizePromptTemplate(promptTemplateTextarea.value || '');
+            const trimmedValue = sanitizedValue.trim();
+            if (trimmedValue) {
+                payload.promptTemplate = sanitizedValue;
+            } else {
+                removalKeys.push('promptTemplate');
+            }
+        } else {
+            removalKeys.push('promptTemplate');
+        }
+
         // collapse button labels are inline/static now; nothing to persist
 
         storageSet(payload, () => {
-            storageRemove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders', 'temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'], () => { });
+            storageRemove(removalKeys, () => { });
             saveButton.textContent = '已保存';
             setTimeout(() => {
                 saveButton.textContent = '保存设置';
@@ -797,6 +839,13 @@ document.addEventListener('DOMContentLoaded', () => {
         cachedState.serviceType = newType;
         applyServiceSettings(newType, { reloadModels: newType === 'ollama' });
     });
+
+    if (promptTemplateResetButton && promptTemplateTextarea) {
+        promptTemplateResetButton.addEventListener('click', () => {
+            promptTemplateTextarea.value = DEFAULT_PROMPT_TEMPLATE;
+            try { promptTemplateTextarea.focus(); } catch (e) { /* ignore */ }
+        });
+    }
 
     testButton.addEventListener('click', async () => {
         const currentType = ensureServiceType(serviceTypeSelect.value || cachedState.serviceType);
@@ -891,6 +940,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (overrides.targetLang) payload.targetLang = overrides.targetLang;
                 if (overrides.apiKey) payload.apiKey = overrides.apiKey;
                 if (overrides.requestTemplate) payload.requestTemplate = overrides.requestTemplate;
+                if (overrides.promptTemplate) payload.promptTemplate = overrides.promptTemplate;
                 if (overrides.extraHeaders) payload.extraHeaders = overrides.extraHeaders;
                 ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
                     if (overrides[key] !== undefined && overrides[key] !== null) {
@@ -927,6 +977,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     ? ((modelManualInput.value || '').trim() || cachedState.openai.model || '')
                     : (modelSelect.value || cachedState.ollama.model || FALLBACK_MODELS[0])
             };
+
+            if (promptTemplateTextarea) {
+                const liveTemplate = sanitizePromptTemplate(promptTemplateTextarea.value || '');
+                if (liveTemplate.trim()) {
+                    overrides.promptTemplate = liveTemplate;
+                }
+            }
 
             if (currentType === 'openai') {
                 const apiKeyVal = apiKeyInput ? (apiKeyInput.value || '') : '';

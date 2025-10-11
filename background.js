@@ -191,7 +191,10 @@ chrome.runtime.onConnect.addListener((port) => {
         // allow per-request overrides for source/target language
         const requestTarget = msg.targetLang || settings.targetLang;
         const requestSource = msg.sourceLang || settings.sourceLang;
-        const prompt = buildPrompt(incomingText, requestTarget, requestSource);
+        const overrideTemplate = (typeof msg.promptTemplate === 'string') ? msg.promptTemplate : undefined;
+        const promptTemplate = overrideTemplate !== undefined ? overrideTemplate : (settings.promptTemplate || undefined);
+        settings.promptTemplate = promptTemplate;
+        const prompt = buildPrompt(incomingText, requestTarget, requestSource, promptTemplate);
 
         const baseNumPredict = Number.isFinite(settings.num_predict) ? Math.round(settings.num_predict) : undefined;
         const dynamicNumPredict = computeAdaptiveNumPredict({

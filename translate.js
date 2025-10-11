@@ -63,6 +63,7 @@
                 if (settings && settings.targetLang) payload.targetLang = settings.targetLang;
                 if (settings && settings.sourceLang) payload.sourceLang = settings.sourceLang;
                 if (settings && settings.serviceType) payload.serviceType = settings.serviceType;
+                if (settings && settings.promptTemplate) payload.promptTemplate = settings.promptTemplate;
                 if (active.apiKey) payload.apiKey = active.apiKey;
                 if (active.requestTemplate) payload.requestTemplate = active.requestTemplate;
                 if (active.extraHeaders) payload.extraHeaders = active.extraHeaders;

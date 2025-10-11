@@ -31,6 +31,15 @@ export const DEFAULT_OPENAI_SETTINGS = {
     num_predict: 12800
 };
 
+export const DEFAULT_PROMPT_TEMPLATE = [
+    'Translator is a professional translator.',
+    'Identify the input language automatically.',
+    'Only output the translated text without additional explanation.',
+    'Translate to Target Language Perfectly: {{targetLangName}}',
+    'Source text:',
+    '{{text}}'
+].join('\n');
+
 export const MIN_NUM_PREDICT = 512;
 
 const REASONING_MODEL_HINTS = [
@@ -113,7 +122,8 @@ export const DEFAULT_SETTINGS = {
     top_k: DEFAULT_OLLAMA_SETTINGS.top_k,
     top_p: DEFAULT_OLLAMA_SETTINGS.top_p,
     num_ctx: DEFAULT_OLLAMA_SETTINGS.num_ctx,
-    num_predict: DEFAULT_OLLAMA_SETTINGS.num_predict
+    num_predict: DEFAULT_OLLAMA_SETTINGS.num_predict,
+    promptTemplate: DEFAULT_PROMPT_TEMPLATE
 };
 
 const extensionAPI = (() => {
@@ -253,24 +263,51 @@ export function resolveFetchUrl(settings) {
 }
 
 
-export function buildPrompt(text, targetLang, sourceLang) {
-    const langDisplay = (lang) => {
-        if (!lang) return 'the target language';
-        if (lang === 'zh' || lang === 'zh-CN') return 'Simplified Chinese';
-        if (lang === 'zh-TW' || lang === 'zh-Hant') return 'Traditional Chinese';
-        if (lang === 'en') return 'English';
-        if (lang === 'ja') return 'Japanese';
-        return lang;
+export function buildPrompt(text, targetLang, sourceLang, template) {
+    const langDisplay = (lang, { defaultLabel } = {}) => {
+        if (!lang) return defaultLabel || '';
+        const normalized = String(lang);
+        if (normalized === 'auto') return 'Auto-detected language';
+        if (normalized === 'zh' || normalized === 'zh-CN') return 'Simplified Chinese';
+        if (normalized === 'zh-TW' || normalized === 'zh-Hant') return 'Traditional Chinese';
+        if (normalized === 'en') return 'English';
+        if (normalized === 'ja') return 'Japanese';
+        return normalized;
     };
 
-    const targetName = langDisplay(targetLang);
-    const res = `Translator is a professional translator.
-Identify the input language automatically.Only output the translated text without additional explanation.
-Translate to Target Language Perfectly: ${targetName}
-Source text:
-${text}`;
+    const normalizedText = text == null ? '' : String(text);
+    const normalizedSource = sourceLang == null ? '' : String(sourceLang);
+    const normalizedTarget = targetLang == null ? '' : String(targetLang);
 
-    return res;
+    const targetName = langDisplay(normalizedTarget, { defaultLabel: 'the target language' }) || 'the target language';
+    const sourceName = langDisplay(normalizedSource, { defaultLabel: 'Auto-detected language' }) || 'Auto-detected language';
+
+    const rawTemplate = (typeof template === 'string' && template.trim()) ? template : DEFAULT_PROMPT_TEMPLATE;
+    const normalizedTemplate = rawTemplate.replace(/\r\n/g, '\n');
+
+    const placeholderValues = {
+        text: normalizedText,
+        sourceLang: normalizedSource,
+        sourceLangName: sourceName,
+        targetLang: normalizedTarget,
+        targetLangName: targetName,
+        newline: '\n'
+    };
+
+    const replaced = normalizedTemplate.replace(/\{\{\s*(text|sourceLang|sourceLangName|targetLang|targetLangName|newline)\s*\}\}/g, (match, key) => {
+        const value = placeholderValues[key];
+        return value != null ? value : '';
+    });
+
+    let output = replaced;
+    if (!/\{\{\s*text\s*\}\}/.test(normalizedTemplate) && normalizedText) {
+        if (!output.endsWith('\n')) {
+            output += '\n';
+        }
+        output += normalizedText;
+    }
+
+    return output;
 }
 
 // export function buildPrompt(text, targetLang, sourceLang) {
@@ -324,7 +361,8 @@ export async function loadSettings() {
         'top_k',
         'top_p',
         'num_ctx',
-        'num_predict'
+        'num_predict',
+        'promptTemplate'
     ];
 
     const result = await safeStorageGet(keys);
@@ -427,6 +465,13 @@ export async function loadSettings() {
         }
     }
 
+    const storedTemplate = typeof result.promptTemplate === 'string' ? result.promptTemplate : '';
+    const sanitizedTemplate = storedTemplate ? storedTemplate.replace(/\r\n/g, '\n') : '';
+    const promptTemplate = sanitizedTemplate || DEFAULT_PROMPT_TEMPLATE;
+
+    ollamaSettings.promptTemplate = promptTemplate;
+    openaiSettings.promptTemplate = promptTemplate;
+
     const activeSettings = serviceType === 'openai' ? openaiSettings : ollamaSettings;
     const fallbackSettings = serviceType === 'openai' ? DEFAULT_OPENAI_SETTINGS : DEFAULT_OLLAMA_SETTINGS;
 
@@ -444,6 +489,7 @@ export async function loadSettings() {
         top_p: propagateNumeric(activeSettings.top_p, fallbackSettings.top_p),
         num_ctx: propagateNumeric(activeSettings.num_ctx, fallbackSettings.num_ctx),
         num_predict: propagateNumeric(activeSettings.num_predict, fallbackSettings.num_predict),
+        promptTemplate,
         ollamaSettings,
         openaiSettings
     };

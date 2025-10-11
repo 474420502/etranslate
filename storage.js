@@ -3,6 +3,14 @@
     const DEFAULT_SERVICE_TYPE = 'ollama';
     const DEFAULT_SOURCE_LANG = 'zh';
     const DEFAULT_TARGET_LANG = 'en';
+    const DEFAULT_PROMPT_TEMPLATE = [
+        'Translator is a professional translator.',
+        'Identify the input language automatically.',
+        'Only output the translated text without additional explanation.',
+        'Translate to Target Language Perfectly: {{targetLangName}}',
+        'Source text:',
+        '{{text}}'
+    ].join('\n');
 
     const DEFAULT_OLLAMA_SETTINGS = {
         model: 'llama3:latest',
@@ -27,6 +35,7 @@
         'openaiSettings',
         'isAutoTranslateEnabled',
         'enableSelectionTooltip',
+        'promptTemplate',
         'model',
         'apiEndpoint',
         'apiKey',
@@ -104,15 +113,24 @@
         const targetLang = raw.targetLang || DEFAULT_TARGET_LANG;
         const isAutoTranslateEnabled = !!raw.isAutoTranslateEnabled;
         const enableSelectionTooltip = (typeof raw.enableSelectionTooltip === 'undefined') ? true : !!raw.enableSelectionTooltip;
+        const storedTemplate = (typeof raw.promptTemplate === 'string') ? raw.promptTemplate : '';
+        const sanitizedTemplate = storedTemplate ? storedTemplate.replace(/\r\n/g, '\n') : '';
+        const promptTemplate = sanitizedTemplate || DEFAULT_PROMPT_TEMPLATE;
+
+        ollama.promptTemplate = promptTemplate;
+        openai.promptTemplate = promptTemplate;
+        const active = serviceType === 'openai' ? openai : ollama;
 
         return {
             serviceType,
             sourceLang,
             targetLang,
-            active: serviceType === 'openai' ? openai : ollama,
+            promptTemplate,
+            active,
             ollama,
-            openai
-            , isAutoTranslateEnabled, enableSelectionTooltip
+            openai,
+            isAutoTranslateEnabled,
+            enableSelectionTooltip
         };
     };
 

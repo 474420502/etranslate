@@ -66,6 +66,15 @@
         <input id="apiEndpoint" type="text" placeholder="例如: http://localhost:11434 或 https://api.openai.com/v1/chat/completions" />
       </div>
 
+      <div class="form-group">
+        <div class="label-row">
+          <label for="promptTemplate">翻译提示词模板:</label>
+          <button type="button" id="promptTemplateReset" class="link-button">恢复默认</button>
+        </div>
+        <textarea id="promptTemplate" rows="6" placeholder="使用占位符 {{text}}、{{sourceLang}}、{{sourceLangName}}、{{targetLang}}、{{targetLangName}}、{{newline}}"></textarea>
+        <small class="field-hint">留空将使用默认模板。点击“测试翻译”以验证效果。</small>
+      </div>
+
       <div class="form-group generation-params">
         <label>生成参数 (采样配置):</label>
         <div class="param-grid">
@@ -123,16 +132,17 @@
           </div>
         </details>
       </div>
-    </main>
 
+
+    </main>
     <div class="settings-footer">
       <div class="settings-footer-inner">
         <button id="save">保存设置</button>
       </div>
     </div>
   </div>
-
   <script src="shared_storage.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
+
