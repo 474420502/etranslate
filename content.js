@@ -307,6 +307,10 @@ function showIcon(selectedText, position, { autoExpand } = {}) {
         const panel = openTooltip(selectedText, position, { expandIcon: true });
         if (!panel && currentIcon && typeof currentIcon.setExpanded === 'function') {
             currentIcon.setExpanded(false);
+        } else if (panel && currentIcon) {
+            try { currentIcon.destroy(); } catch (e) { }
+            currentIcon = null;
+            currentIconMeta = null;
         }
     };
 

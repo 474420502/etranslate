@@ -107,6 +107,7 @@
                         const target = settings.targetLang || '';
                         if (tooltip._infoRow) {
                             tooltip._infoRow.textContent = (modelName ? ('模型: ' + modelName) : '') + (modelName && target ? ' · ' : '') + (target ? ('翻译为: ' + target) : '');
+                          
                         }
                     } catch (e) { }
                 });

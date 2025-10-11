@@ -1,763 +1,567 @@
-// ui/tooltip.js - encapsulates tooltip DOM creation and removal (full impl)
+// ui/tooltip.js - 专注式选项卡 Splitter 布局
 (function () {
     const utils = window.etr_utils || {};
     const storage = window.etr_storage || {};
     const translate = window.etr_translate || {};
 
-    const debounce = (utils && utils.debounce) ? utils.debounce : function (fn, t) { let to; return (...a) => { clearTimeout(to); to = setTimeout(() => fn.apply(this, a), t); }; };
-    const clampToViewport = (utils && utils.clampToViewport) ? utils.clampToViewport : function (l, t/*,w,h,margin*/) { return { left: Math.max(8, l), top: Math.max(8, t) }; };
-    const resolveAnchorPoint = (utils && utils.resolveAnchorPoint) ? utils.resolveAnchorPoint : (p) => ({ pageX: (p && p.pageX) || 0, pageY: (p && p.pageY) || 0 });
-    const getSelectionRect = (utils && utils.getSelectionRect) ? utils.getSelectionRect : () => null;
-    const getSelectedText = (utils && utils.getSelectedText) ? utils.getSelectedText : (() => { try { const s = window.getSelection(); return s ? s.toString().trim() : ''; } catch (e) { return ''; } });
+    const debounce = typeof utils.debounce === 'function'
+        ? utils.debounce
+        : (fn, wait) => { let to; return (...args) => { clearTimeout(to); to = setTimeout(() => fn.apply(this, args), wait); }; };
+    const clampToViewport = typeof utils.clampToViewport === 'function'
+        ? utils.clampToViewport
+        : (left, top, width = 0, height = 0, margin = 8) => {
+            const maxLeft = (window.scrollX || window.pageXOffset || 0) + (window.innerWidth || document.documentElement.clientWidth || 0) - width - margin;
+            const maxTop = (window.scrollY || window.pageYOffset || 0) + (window.innerHeight || document.documentElement.clientHeight || 0) - height - margin;
+            return {
+                left: Math.min(Math.max((window.scrollX || window.pageXOffset || 0) + margin, left), maxLeft),
+                top: Math.min(Math.max((window.scrollY || window.pageYOffset || 0) + margin, top), maxTop)
+            };
+        };
+    const resolveAnchorPoint = typeof utils.resolveAnchorPoint === 'function'
+        ? utils.resolveAnchorPoint
+        : (pt = {}) => ({ pageX: pt.pageX || 0, pageY: pt.pageY || 0 });
+    const getSelectionRect = typeof utils.getSelectionRect === 'function'
+        ? utils.getSelectionRect
+        : () => null;
 
-    const storageGet = (storage && storage.storageGet) ? storage.storageGet : function (area, keys, cb) { if (cb) cb({}); };
-    const storageSet = (storage && storage.storageSet) ? storage.storageSet : function (area, obj, cb) { if (cb) cb && cb(); };
-    const storageSetFallback = (storage && storage.storageSetFallback) ? storage.storageSetFallback : function (obj, cb) { if (cb) cb && cb(); };
+    const storageGet = typeof storage.storageGet === 'function'
+        ? storage.storageGet
+        : (_area, _keys, cb) => cb && cb({});
+    const storageSet = typeof storage.storageSet === 'function'
+        ? storage.storageSet
+        : (_area, _obj, cb) => cb && cb();
+    const storageSetFallback = typeof storage.storageSetFallback === 'function'
+        ? storage.storageSetFallback
+        : (_obj, cb) => cb && cb();
 
-    // local cached panel size/pos used by the UI
-    let savedPanelSize = { width: 500, height: 480 };
+    let savedPanelSize = { width: 720, height: 480 };
     let savedPanelPos = null;
+    let savedLeftWidth = null;
     let isAutoTranslateEnabled = false;
 
-    // try to load saved panel size/pos and autoTranslate state on first create
     function loadSavedStateOnce() {
-        try {
-            storageGet('sync', ['panelSize', 'panelPosition', 'isAutoTranslateEnabled'], (res) => {
-                try { if (res && res.panelSize && res.panelSize.width && res.panelSize.height) savedPanelSize = res.panelSize; } catch (e) { }
-                try { if (res && res.panelPosition && typeof res.panelPosition.left === 'number' && typeof res.panelPosition.top === 'number') savedPanelPos = res.panelPosition; } catch (e) { }
-                try { isAutoTranslateEnabled = !!res.isAutoTranslateEnabled; } catch (e) { }
-            });
-        } catch (e) { }
+        storageGet('sync', ['panelSize', 'panelPosition', 'leftPaneWidth', 'isAutoTranslateEnabled'], (res) => {
+            try { if (res && res.panelSize && res.panelSize.width && res.panelSize.height) savedPanelSize = res.panelSize; } catch (e) { }
+            try { if (res && res.panelPosition && typeof res.panelPosition.left === 'number' && typeof res.panelPosition.top === 'number') savedPanelPos = res.panelPosition; } catch (e) { }
+            try { if (res && res.leftPaneWidth && typeof res.leftPaneWidth === 'number') savedLeftWidth = res.leftPaneWidth; } catch (e) { }
+            try { isAutoTranslateEnabled = !!(res && res.isAutoTranslateEnabled); } catch (e) { isAutoTranslateEnabled = false; }
+        });
     }
     loadSavedStateOnce();
 
-    // debounced saves
-    const savePanelSizeDebounced = debounce((newSize) => {
-        try { storageSet('sync', { panelSize: newSize }, () => { }); } catch (e) { try { storageSetFallback({ panelSize: newSize }); } catch (ee) { } }
-    }, 120);
-    const savePanelPosDebounced = debounce((pos) => {
-        try { storageSet('sync', { panelPosition: pos }, () => { }); } catch (e) { try { storageSetFallback({ panelPosition: pos }); } catch (ee) { } }
+    const persistPanelSize = debounce((size) => {
+        try { storageSet('sync', { panelSize: size }); } catch (err) { try { storageSetFallback({ panelSize: size }); } catch (ee) { } }
+    }, 150);
+    const persistPanelPos = debounce((pos) => {
+        try { storageSet('sync', { panelPosition: pos }); } catch (err) { try { storageSetFallback({ panelPosition: pos }); } catch (ee) { } }
     }, 180);
+    const persistLeftWidth = debounce((width) => {
+        try { storageSet('sync', { leftPaneWidth: width }); } catch (err) { try { storageSetFallback({ leftPaneWidth: width }); } catch (ee) { } }
+    }, 200);
 
-    // the actual implementations
-    function _createTooltipImpl(selectedText, position, isExpanded = false) {
-        try {
-            // remove existing
-            _removeTooltipImpl({ clearSelection: false });
-        } catch (e) { }
-
-        const tooltip = document.createElement('div');
-        tooltip.id = 'etranslate-tooltip';
-        tooltip.dataset.selectedText = selectedText;
-        tooltip.dataset.isExpanded = 'false';
-
-        const icon = document.createElement('div');
-        icon.id = 'etranslate-icon';
-        icon.textContent = '译';
-        icon.style.cssText = `
-            width: 32px;
-            height: 32px;
-            background: hsla(212,72%,59%,0.55);
-            color: rgba(255,255,255,0.82);
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 16px;
-            font-weight: 600;
-            line-height: 1;
-            cursor: pointer;
-            box-sizing: border-box;
-            box-shadow: 0 4px 12px rgba(0,0,0,0.25);
-            border: 1px solid rgba(255,255,255,0.18);
-            user-select: none;
-            transition: transform 0.2s ease, opacity 0.15s ease, box-shadow 0.2s ease;
-            opacity: 0.95;
-            font-family: 'Noto Sans SC','Microsoft YaHei','PingFang SC',sans-serif;
+    function injectStyles() {
+        const styleId = 'etr-tooltip-modern-styles';
+        if (document.getElementById(styleId)) return;
+        const style = document.createElement('style');
+        style.id = styleId;
+        style.textContent = `
+            #etranslate-panel { opacity: 0; transform: translateY(8px); transition: opacity 160ms ease, transform 160ms ease; }
+            #etranslate-panel.etr-visible { opacity: 1; transform: translateY(0); }
+            #etranslate-panel .etr-tab-btn { border: none; background: transparent; color: rgba(240,240,240,0.82); font-size: 12px; padding: 8px 12px; cursor: pointer; border-radius: 6px; transition: background 0.18s ease, color 0.18s ease; }
+            #etranslate-panel .etr-tab-btn[data-active="true"] { background: rgba(255,255,255,0.12); color: #fff; }
+            #etranslate-panel .etr-tab-btn:hover { background: rgba(255,255,255,0.08); }
+            #etranslate-panel .etr-splitter { position: relative; }
+            #etranslate-panel .etr-splitter::after { content: ''; position: absolute; inset: 18px 2px; border-radius: 2px; background: rgba(255,255,255,0.18); opacity: 0; transition: opacity 0.18s ease; }
+            #etranslate-panel .etr-splitter:hover::after { opacity: 1; }
+            #etranslate-panel .etr-footer { font-size: 12px; }
+            #etranslate-panel .etr-info-row { font-size: 12px; color: rgba(220,220,230,0.6); padding-bottom: 6px; margin-bottom: 10px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+            #etranslate-panel .etr-result { scrollbar-width: thin; }
+            #etranslate-panel .etr-result::-webkit-scrollbar { width: 8px; }
+            #etranslate-panel .etr-result::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 8px; }
+            #etranslate-panel .etr-original, #etranslate-panel .etr-think { scrollbar-width: thin; }
+            #etranslate-panel .etr-original::-webkit-scrollbar, #etranslate-panel .etr-think::-webkit-scrollbar { width: 8px; }
+            #etranslate-panel .etr-original::-webkit-scrollbar-thumb, #etranslate-panel .etr-think::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 8px; }
+            #etranslate-panel button[disabled] { opacity: 0.5; cursor: not-allowed; }
         `;
-        icon.style.pointerEvents = 'auto';
-        icon.onmouseover = () => {
-            icon.style.transform = 'scale(1.08)';
-            icon.style.boxShadow = '0 8px 20px rgba(0,0,0,0.28)';
-            icon.style.background = 'hsla(212,72%,59%,0.72)';
-        };
-        icon.onmouseout = () => {
-            icon.style.transform = 'scale(1)';
-            icon.style.boxShadow = '0 4px 12px rgba(0,0,0,0.25)';
-            icon.style.background = 'hsla(212,72%,59%,0.55)';
-        };
-        tooltip.appendChild(icon);
+        document.head.appendChild(style);
+    }
 
-        try {
-            tooltip.style.background = 'transparent';
-            tooltip.style.border = 'none';
-            tooltip.style.boxShadow = 'none';
-            tooltip.style.display = 'inline-flex';
-            tooltip.style.alignItems = 'center';
-            tooltip.style.justifyContent = 'center';
-            tooltip.style.padding = '0';
-            tooltip.style.width = 'auto';
-            tooltip.style.height = 'auto';
-        } catch (e) { }
+    function setTabActive(tabButtons, views, target) {
+        Object.keys(tabButtons).forEach((key) => {
+            const isActive = key === target;
+            tabButtons[key].dataset.active = isActive ? 'true' : 'false';
+            tabButtons[key].setAttribute('aria-pressed', isActive ? 'true' : 'false');
+            views[key].style.display = isActive ? 'flex' : 'none';
+        });
+    }
+
+    function attachOutsideDismiss(panel, handler) {
+        const onPointerDown = (ev) => {
+            try {
+                if (!panel.contains(ev.target)) handler();
+            } catch (e) { handler(); }
+        };
+        const onKeyDown = (ev) => {
+            if (ev.key === 'Escape') handler();
+        };
+        document.addEventListener('pointerdown', onPointerDown, true);
+        document.addEventListener('keydown', onKeyDown, true);
+        panel._outsideHandlers = { onPointerDown, onKeyDown };
+    }
+
+    function detachOutsideDismiss(panel) {
+        const handlers = panel && panel._outsideHandlers;
+        if (!handlers) return;
+        try { document.removeEventListener('pointerdown', handlers.onPointerDown, true); } catch (e) { }
+        try { document.removeEventListener('keydown', handlers.onKeyDown, true); } catch (e) { }
+        panel._outsideHandlers = null;
+    }
+
+    function _createPanelImpl(selectedText, position, options = {}) {
+        try { _removePanelImpl({ clearSelection: false }); } catch (e) { }
+        injectStyles();
+
+        const onClose = (typeof options.onClose === 'function') ? options.onClose : null;
 
         const panel = document.createElement('div');
         panel.id = 'etranslate-panel';
-        panel.style.display = 'none';
-        panel.style.visibility = 'hidden';
-        panel.style.position = 'absolute';
-        panel.style.left = '0'; panel.style.top = '0'; panel.style.transform = 'none';
-        const resolvedPanelWidth = Math.max((savedPanelSize && savedPanelSize.width) ? savedPanelSize.width : 0, 640);
-        panel.style.width = `${resolvedPanelWidth}px`;
-        savedPanelSize.width = resolvedPanelWidth;
-        panel.style.height = (savedPanelSize && savedPanelSize.height) ? `${savedPanelSize.height}px` : '480px';
-        panel.style.maxWidth = '95vw'; panel.style.minWidth = '600px'; panel.style.minHeight = '240px';
-        panel.style.background = '#333'; panel.style.color = 'white'; panel.style.padding = '12px'; panel.style.borderRadius = '6px';
-        panel.style.boxShadow = '0 6px 16px rgba(0,0,0,0.35)'; panel.style.textAlign = 'left'; panel.style.resize = 'both'; panel.style.overflow = 'auto'; panel.style.flexDirection = 'column';
-        panel.style.pointerEvents = 'auto';
+        panel.dataset.selectedText = selectedText;
+        panel.dataset.isExpanded = 'true';
+        panel.style.cssText = `
+            position: absolute;
+            z-index: 2147483646;
+            display: flex;
+            flex-direction: column;
+            width: ${Math.max(savedPanelSize.width || 720, 520)}px;
+            height: ${Math.max(savedPanelSize.height || 480, 360)}px;
+            min-width: 520px;
+            min-height: 320px;
+            max-width: 95vw;
+            max-height: 92vh;
+            background: linear-gradient(165deg, rgba(45,48,58,0.98), rgba(28,30,38,0.98));
+            color: #f3f5f7;
+            border-radius: 12px;
+            box-shadow: 0 18px 48px rgba(0,0,0,0.42);
+            border: 1px solid rgba(255,255,255,0.05);
+            overflow: hidden;
+            resize: both;
+        `;
 
-        const headerRow = document.createElement('div');
-        headerRow.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:8px;';
-        const title = document.createElement('div'); title.textContent = '划词翻译'; title.style.cssText = 'font-weight:600; flex-shrink:0;';
-        const infoRow = document.createElement('div'); infoRow.textContent = ''; infoRow.style.cssText = 'font-size:12px; color:#bbb; white-space:nowrap;';
-        tooltip._infoRow = infoRow;
-        headerRow.appendChild(title); headerRow.appendChild(infoRow);
+        // Header
+        const header = document.createElement('div');
+        header.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:2px; padding:2px 3px; background:rgba(0,0,0,0.18); flex-shrink:0; cursor:grab;';
+        const headerTitleWrap = document.createElement('div');
+        headerTitleWrap.style.cssText = 'display:flex; align-items:center; gap:2px; font-weight:480; letter-spacing:0.4px;';
+        const headerIcon = document.createElement('span');
+        headerIcon.textContent = '译';
+        headerIcon.style.cssText = 'display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:6px; background:rgba(76,143,255,0.28); color:#dbe8ff; font-size:13px; font-weight:600;';
+        const headerTitle = document.createElement('span');
+        headerTitle.textContent = '划词翻译';
+        headerTitle.style.cssText = 'font-size:12px;';
+        headerTitleWrap.appendChild(headerIcon);
+        headerTitleWrap.appendChild(headerTitle);
 
-        // Build left column with tabs for original and think
-        const leftTabs = document.createElement('div');
-        leftTabs.className = 'etr-left-tabs';
-        leftTabs.style.cssText = 'display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap;';
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.innerHTML = '&times;';
+        closeBtn.style.cssText = 'border:none; background:transparent; color:rgba(255,255,255,0.72); font-size:22px; width:32px; height:32px; border-radius:8px; cursor:pointer; transition:background 0.18s ease, color 0.18s ease;';
+        closeBtn.addEventListener('mouseenter', () => { closeBtn.style.background = 'rgba(255,255,255,0.12)'; closeBtn.style.color = '#fff'; });
+        closeBtn.addEventListener('mouseleave', () => { closeBtn.style.background = 'transparent'; closeBtn.style.color = 'rgba(255,255,255,0.72)'; });
+        closeBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            if (onClose) onClose(); else _removePanelImpl();
+        });
+
+        header.appendChild(headerTitleWrap);
+        header.appendChild(closeBtn);
+
+        // Main content area
+        const mainArea = document.createElement('div');
+        mainArea.style.cssText = 'display:flex; flex:1 1 auto; min-height:0; position:relative;';
+
+        // Left pane with tabs
+        const leftPane = document.createElement('div');
+        leftPane.style.cssText = 'display:flex; flex-direction:column; min-width:220px; width:40%; max-width:60%; background:rgba(0,0,0,0.08); border-right:1px solid rgba(255,255,255,0.04);';
+
+        const tabBar = document.createElement('div');
+        tabBar.style.cssText = 'display:flex; gap:4px; padding:4px 6px; flex-shrink:0;';
         const originalTab = document.createElement('button');
+        originalTab.className = 'etr-tab-btn';
+        originalTab.type = 'button';
         originalTab.textContent = '原文';
-        originalTab.style.cssText = 'padding:6px 14px; font-size:13px; border:none; background:#555; color:#fff; border-radius:6px; cursor:pointer; letter-spacing:0.5px; transition:background 160ms ease,color 160ms ease;';
+        originalTab.dataset.tab = 'original';
         const thinkTab = document.createElement('button');
+        thinkTab.className = 'etr-tab-btn';
+        thinkTab.type = 'button';
         thinkTab.textContent = 'Think';
-        thinkTab.style.cssText = 'padding:6px 14px; font-size:13px; border:none; background:#666; color:#fff; border-radius:6px; cursor:pointer; letter-spacing:0.5px; transition:background 160ms ease,color 160ms ease;';
-        leftTabs.appendChild(originalTab);
-        leftTabs.appendChild(thinkTab);
+        thinkTab.dataset.tab = 'think';
+        tabBar.appendChild(originalTab);
+        tabBar.appendChild(thinkTab);
 
-        const leftContent = document.createElement('div');
-        leftContent.style.cssText = 'flex:1 1 auto; overflow-y:auto; display:flex; flex-direction:column; gap:12px; min-height:0;';
+        const tabViews = document.createElement('div');
+        tabViews.style.cssText = 'flex:1 1 auto; min-height:0; position:relative; display:flex;';
 
-        // Original text content
-        const originalTextDiv = document.createElement('div');
-        originalTextDiv.textContent = selectedText;
-        originalTextDiv.style.cssText = 'color:#ddd; background:rgba(255,255,255,0.06); padding:10px; border-radius:6px; display:none;';
+        const originalView = document.createElement('div');
+        originalView.className = 'etr-original';
+        originalView.style.cssText = 'display:flex; flex-direction:column; flex:1 1 auto; min-height:0; padding:0 16px 16px;';
+        const originalScroll = document.createElement('div');
+        originalScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; padding:8px 4px 0; font-size:15px; line-height:1.68; color:#e6e9f0; white-space:pre-wrap; word-break:break-word;';
+        originalScroll.textContent = selectedText || '';
+        originalView.appendChild(originalScroll);
 
-        // Think content
-        const thinkPre = document.createElement('pre');
-        thinkPre.style.cssText = 'background:rgba(255,255,255,0.03); color:#ddd; padding:10px; border-radius:6px; white-space:pre-wrap; display:block; flex:1 1 auto; min-height:140px;';
-        thinkPre.textContent = '';
-
+        const thinkView = document.createElement('div');
+        thinkView.className = 'etr-think';
+        thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:0 16px 16px;';
         const thinkToolbar = document.createElement('div');
-        thinkToolbar.style.cssText = 'display:flex; gap:8px; align-items:center; justify-content:flex-start;';
-        const copyBtn = document.createElement('button'); copyBtn.type = 'button'; copyBtn.textContent = '复制'; copyBtn.dataset.etr = 'copy'; copyBtn.style.cssText = 'padding:6px 10px; font-size:12px; border-radius:4px; background:#555; color:#fff; border:none; cursor:pointer;'; copyBtn.disabled = true;
-        const downloadBtn = document.createElement('button'); downloadBtn.type = 'button'; downloadBtn.textContent = '下载日志'; downloadBtn.dataset.etr = 'download'; downloadBtn.style.cssText = 'padding:6px 10px; font-size:12px; border-radius:4px; background:#666; color:#fff; border:none; cursor:pointer;'; downloadBtn.disabled = true;
-        thinkToolbar.appendChild(copyBtn);
-        thinkToolbar.appendChild(downloadBtn);
-        try { thinkPre._copyBtn = copyBtn; thinkPre._downloadBtn = downloadBtn; } catch (e) { }
+        thinkToolbar.style.cssText = 'display:flex; gap:4px; align-items:center; justify-content:flex-start; padding:4px 4px;';
+        const thinkCopyBtn = document.createElement('button');
+        thinkCopyBtn.type = 'button';
+        thinkCopyBtn.textContent = '复制';
+        thinkCopyBtn.style.cssText = 'padding:4px 8px; border-radius:6px; font-size:10px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.05); color:#fff; cursor:pointer;';
+        const thinkDownloadBtn = document.createElement('button');
+        thinkDownloadBtn.type = 'button';
+        thinkDownloadBtn.textContent = '下载日志';
+        thinkDownloadBtn.style.cssText = thinkCopyBtn.style.cssText;
+        thinkToolbar.appendChild(thinkCopyBtn);
+        thinkToolbar.appendChild(thinkDownloadBtn);
 
-        leftContent.appendChild(originalTextDiv);
-        leftContent.appendChild(thinkPre);
-        leftContent.appendChild(thinkToolbar);
+        const thinkScroll = document.createElement('pre');
+        thinkScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; margin:0; padding:10px 4px; white-space:pre-wrap; word-break:break-word; font-size:13px; line-height:1.65; color:#d4d9e5; background:rgba(0,0,0,0.08); border-radius:8px;';
+        thinkScroll.textContent = '';
+        thinkView.appendChild(thinkToolbar);
+        thinkView.appendChild(thinkScroll);
 
-        // (initialization for tabs handled later to consolidate and allow local preference)
+        tabViews.appendChild(originalView);
+        tabViews.appendChild(thinkView);
 
-        const resultBlock = document.createElement('div'); resultBlock.style.cssText = 'flex-grow:1; overflow-y:auto; white-space:pre-wrap; line-height:1.6; padding:12px; background:rgba(255,255,255,0.04); border-radius:6px; margin:0; font-size:14px;';
+        leftPane.appendChild(tabBar);
+        leftPane.appendChild(tabViews);
 
-        const actionBar = document.createElement('div'); actionBar.style.cssText = 'display:flex; gap:8px; align-items:center; margin-top:8px; border-top:1px solid #555; padding-top:8px; flex-shrink:0;';
-        const statusSpan = document.createElement('span'); statusSpan.style.cssText = 'flex:1; font-size:12px; color:#bbb;';
-        const autoTranslateLabel = document.createElement('label'); autoTranslateLabel.style.cssText = 'display:flex; align-items:center; gap:6px; font-size:12px; color:#bbb; cursor:pointer;';
-        const autoTranslateCheckbox = document.createElement('input'); autoTranslateCheckbox.type = 'checkbox'; autoTranslateCheckbox.checked = !!isAutoTranslateEnabled; autoTranslateLabel.appendChild(autoTranslateCheckbox); autoTranslateLabel.appendChild(document.createTextNode('自动翻译'));
-        actionBar.appendChild(statusSpan); actionBar.appendChild(autoTranslateLabel);
+        // Splitter
+        const splitter = document.createElement('div');
+        splitter.className = 'etr-splitter';
+        splitter.style.cssText = 'flex:0 0 6px; cursor:col-resize; background:linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02)); display:flex; align-items:center; justify-content:center;';
 
-        // content wrapper: left column for original+think, right column for result+actions
-        const contentWrapper = document.createElement('div');
-        contentWrapper.className = 'etr-content-wrapper';
-        contentWrapper.style.cssText = 'display:flex; gap:0; width:100%; align-items:stretch; flex-wrap:nowrap; position:relative;';
+        // Right pane
+        const rightPane = document.createElement('div');
+        rightPane.style.cssText = 'flex:1 1 auto; display:flex; flex-direction:column; min-width:0; padding:16px 18px 12px;';
+        const infoRow = document.createElement('div');
+        infoRow.className = 'etr-info-row';
+        infoRow.textContent = '';
+        const resultBlock = document.createElement('div');
+        resultBlock.className = 'etr-result';
+        resultBlock.style.cssText = 'flex:1 1 auto; overflow-y:auto; font-size:15px; line-height:1.74; white-space:pre-wrap; word-break:break-word; color:#f7f8fc; padding-right:4px;';
+        rightPane.appendChild(infoRow);
+        rightPane.appendChild(resultBlock);
 
-        const leftCol = document.createElement('div');
-        leftCol.className = 'etr-left-col';
-        leftCol.style.cssText = 'flex:0 0 auto; min-width:0; display:flex; flex-direction:column; gap:12px; padding:12px 16px 12px 12px;';
-        const splitterHandle = document.createElement('div');
-        splitterHandle.className = 'etr-splitter-handle';
-        splitterHandle.setAttribute('role', 'separator');
-        splitterHandle.setAttribute('aria-orientation', 'vertical');
-        splitterHandle.setAttribute('aria-label', '调整原文宽度');
-        splitterHandle.style.cssText = 'flex:0 0 4px; cursor:col-resize; background:rgba(120,130,150,0.35); align-self:stretch; border-radius:2px; transition:background 160ms ease; position:relative; z-index:3; touch-action:none;';
-        splitterHandle.setAttribute('tabindex', '0');
-        const rightCol = document.createElement('div');
-        rightCol.className = 'etr-right-col';
-        rightCol.style.cssText = 'flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:12px; padding:12px; padding-left:18px;';
+        mainArea.appendChild(leftPane);
+        mainArea.appendChild(splitter);
+        mainArea.appendChild(rightPane);
 
-        leftCol.appendChild(leftTabs);
-        leftCol.appendChild(leftContent);
-        rightCol.appendChild(resultBlock); rightCol.appendChild(actionBar);
-        contentWrapper.appendChild(leftCol); contentWrapper.appendChild(splitterHandle); contentWrapper.appendChild(rightCol);
+        // Footer
+        const footer = document.createElement('div');
+        footer.className = 'etr-footer';
+        footer.style.cssText = 'display:flex; align-items:center; gap:6px; padding:4px 6px; background:rgba(0,0,0,0.16); flex-shrink:0; border-top:1px solid rgba(255,255,255,0.04);';
+        const statusSpan = document.createElement('span');
+        statusSpan.style.cssText = 'flex:1 1 auto; color:#aeb7c6;';
+        const autoLabel = document.createElement('label');
+        autoLabel.style.cssText = 'display:flex; align-items:center; gap:4px; color:#d8dbe4; cursor:pointer; user-select:none; font-size:12px;';
+        const autoCheckbox = document.createElement('input');
+        autoCheckbox.type = 'checkbox';
+        autoCheckbox.checked = !!isAutoTranslateEnabled;
+        const autoLabelText = document.createElement('span');
+        autoLabelText.textContent = '自动翻译';
+        autoLabel.appendChild(autoCheckbox);
+        autoLabel.appendChild(autoLabelText);
+        footer.appendChild(statusSpan);
+        footer.appendChild(autoLabel);
 
-        const leftPanePrefsKey = 'etr_left_pane_prefs';
-        const MIN_LEFT_WIDTH = 140;
-        const COLLAPSE_THRESHOLD = 110;
-        const MIN_RIGHT_WIDTH = 220;
-        let leftPanePrefs = { width: Math.max((resolvedPanelWidth || 640) / 2, MIN_LEFT_WIDTH + 40), collapsed: false };
-        try {
-            const storedPrefs = localStorage.getItem(leftPanePrefsKey);
-            if (storedPrefs) {
-                const parsed = JSON.parse(storedPrefs);
-                if (parsed && typeof parsed === 'object') {
-                    if (typeof parsed.width === 'number' && !Number.isNaN(parsed.width)) leftPanePrefs.width = parsed.width;
-                    if (typeof parsed.collapsed === 'boolean') leftPanePrefs.collapsed = parsed.collapsed;
-                }
-            }
-        } catch (e) { }
-        if (!leftPanePrefs || typeof leftPanePrefs !== 'object') leftPanePrefs = { width: Math.max((resolvedPanelWidth || 640) / 2, MIN_LEFT_WIDTH + 40), collapsed: false };
-        if (typeof leftPanePrefs.width !== 'number' || Number.isNaN(leftPanePrefs.width)) {
-            leftPanePrefs.width = Math.max((resolvedPanelWidth || 640) / 2, MIN_LEFT_WIDTH + 40);
-        }
+        // Assemble panel
+        panel.appendChild(header);
+        panel.appendChild(mainArea);
+        panel.appendChild(footer);
+        document.body.appendChild(panel);
 
-        let isDraggingSplitter = false;
-        let dragStartX = 0;
-        let dragStartWidth = 0;
-        let dragRaf = null;
-        let isLeftCollapsed = !!leftPanePrefs.collapsed;
-        let lastExpandedWidth = Math.max(leftPanePrefs.width || 360, MIN_LEFT_WIDTH + 40);
-        leftPanePrefs.width = lastExpandedWidth;
-        splitterHandle.setAttribute('aria-expanded', isLeftCollapsed ? 'false' : 'true');
-        if (isLeftCollapsed) {
-            splitterHandle.classList.add('etr-handle-collapsed');
-            leftCol.style.display = 'none';
-            leftCol.classList.add('collapsed');
-            rightCol.style.paddingLeft = '12px';
-        }
+        // Tab behaviour
+        const tabButtons = { original: originalTab, think: thinkTab };
+        const views = { original: originalView, think: thinkView };
+        const activateTab = (tab) => setTabActive(tabButtons, views, tab);
+        originalTab.addEventListener('click', () => activateTab('original'));
+        thinkTab.addEventListener('click', () => activateTab('think'));
+        activateTab('original');
 
-        const persistLeftPanePrefs = () => {
+        // Think toolbar actions
+        const updateThinkButtons = () => {
+            const hasThink = !!(thinkScroll.textContent && thinkScroll.textContent.trim().length > 0);
+            thinkCopyBtn.disabled = !hasThink;
+            thinkDownloadBtn.disabled = !hasThink;
+        };
+        updateThinkButtons();
+        thinkScroll._updateCopyBtn = updateThinkButtons;
+        thinkScroll._copyBtn = thinkCopyBtn;
+        thinkScroll._downloadBtn = thinkDownloadBtn;
+
+        thinkCopyBtn.addEventListener('click', async () => {
+            if (!thinkScroll.textContent) return;
             try {
-                localStorage.setItem(leftPanePrefsKey, JSON.stringify({ width: lastExpandedWidth, collapsed: isLeftCollapsed }));
-            } catch (e) { }
-        };
-
-        const applyLeftPaneLayout = (preferredWidth) => {
-            const containerRect = contentWrapper.getBoundingClientRect();
-            const containerWidth = containerRect && containerRect.width ? containerRect.width : resolvedPanelWidth;
-            if (!containerWidth || containerWidth < MIN_LEFT_WIDTH) {
-                leftCol.style.display = 'flex';
-                leftCol.style.flex = '1 1 0';
-                leftCol.style.width = '';
-                leftCol.classList.remove('collapsed');
-                splitterHandle.classList.remove('etr-handle-collapsed');
-                splitterHandle.setAttribute('aria-expanded', 'true');
-                rightCol.style.flex = '1 1 auto';
-                rightCol.style.paddingLeft = '18px';
-                isLeftCollapsed = false;
-                leftPanePrefs.collapsed = false;
-                return;
-            }
-            const maxAllowed = containerWidth - MIN_RIGHT_WIDTH;
-            const targetWidth = Math.min(Math.max(preferredWidth || lastExpandedWidth, MIN_LEFT_WIDTH), Math.max(maxAllowed, MIN_LEFT_WIDTH));
-            leftCol.style.display = 'flex';
-            leftCol.style.flex = '0 0 auto';
-            leftCol.style.width = `${targetWidth}px`;
-            leftCol.classList.remove('collapsed');
-            splitterHandle.classList.remove('etr-handle-collapsed');
-            splitterHandle.setAttribute('aria-expanded', 'true');
-            rightCol.style.flex = '1 1 auto';
-            rightCol.style.paddingLeft = '18px';
-            isLeftCollapsed = false;
-            lastExpandedWidth = targetWidth;
-            leftPanePrefs.width = targetWidth;
-            leftPanePrefs.collapsed = false;
-        };
-
-        const collapseLeftPane = () => {
-            leftCol.style.display = 'none';
-            leftCol.style.width = '';
-            leftCol.classList.add('collapsed');
-            splitterHandle.classList.add('etr-handle-collapsed');
-            splitterHandle.setAttribute('aria-expanded', 'false');
-            rightCol.style.flex = '1 1 auto';
-            rightCol.style.paddingLeft = '12px';
-            isLeftCollapsed = true;
-            leftPanePrefs.collapsed = true;
-        };
-
-        const updateLeftPaneFromPrefs = () => {
-            if (isLeftCollapsed) {
-                collapseLeftPane();
-            } else {
-                applyLeftPaneLayout(leftPanePrefs.width);
-            }
-        };
-
-        const setNoSelectState = (enabled) => {
-            try {
-                document.body.classList.toggle('etr-no-select', !!enabled);
-            } catch (e) { }
-        };
-
-        const scheduleSplitterLayout = () => {
-            try {
-                requestAnimationFrame(() => updateLeftPaneFromPrefs());
-            } catch (e) {
-                updateLeftPaneFromPrefs();
-            }
-        };
-
-        const onSplitterMouseMove = (ev) => {
-            if (!isDraggingSplitter) return;
-            if (dragRaf) return;
-            const { clientX } = ev;
-            const performResize = () => {
-                dragRaf = null;
-                const delta = clientX - dragStartX;
-                const containerRect = contentWrapper.getBoundingClientRect();
-                const maxWidth = containerRect.width - MIN_RIGHT_WIDTH;
-                let nextWidth = dragStartWidth + delta;
-                if (nextWidth <= COLLAPSE_THRESHOLD) {
-                    collapseLeftPane();
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                    await navigator.clipboard.writeText(thinkScroll.textContent);
                 } else {
-                    if (nextWidth < MIN_LEFT_WIDTH) nextWidth = MIN_LEFT_WIDTH;
-                    if (nextWidth > maxWidth) nextWidth = Math.max(maxWidth, MIN_LEFT_WIDTH);
-                    applyLeftPaneLayout(nextWidth);
+                    const ta = document.createElement('textarea');
+                    ta.value = thinkScroll.textContent;
+                    ta.style.position = 'fixed';
+                    ta.style.left = '-9999px';
+                    document.body.appendChild(ta);
+                    ta.select();
+                    document.execCommand('copy');
+                    ta.remove();
                 }
-            };
+                statusSpan.textContent = 'Think 内容已复制';
+                statusSpan.style.color = '#67e0a3';
+                setTimeout(() => { if (statusSpan.textContent === 'Think 内容已复制') { statusSpan.textContent = ''; statusSpan.style.color = '#aeb7c6'; } }, 1600);
+            } catch (err) {
+                statusSpan.textContent = '复制失败';
+                statusSpan.style.color = '#ff8080';
+            }
+        });
+
+        thinkDownloadBtn.addEventListener('click', () => {
+            if (!thinkScroll.textContent) return;
             try {
-                dragRaf = requestAnimationFrame(performResize);
-            } catch (e) {
-                performResize();
+                const blob = new Blob([thinkScroll.textContent], { type: 'text/plain;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `etr-think-${Date.now()}.txt`;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1500);
+                statusSpan.textContent = 'Think 日志已下载';
+                statusSpan.style.color = '#67e0a3';
+                setTimeout(() => { if (statusSpan.textContent === 'Think 日志已下载') { statusSpan.textContent = ''; statusSpan.style.color = '#aeb7c6'; } }, 1600);
+            } catch (err) {
+                statusSpan.textContent = '下载失败';
+                statusSpan.style.color = '#ff8080';
             }
-        };
+        });
 
-        const onSplitterMouseUp = () => {
-            if (!isDraggingSplitter) return;
-            isDraggingSplitter = false;
-            setNoSelectState(false);
-            document.removeEventListener('mousemove', onSplitterMouseMove, true);
-            document.removeEventListener('mouseup', onSplitterMouseUp, true);
-            if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = null; }
-            if (!isLeftCollapsed) {
-                const currentWidth = leftCol.getBoundingClientRect().width;
-                if (currentWidth > MIN_LEFT_WIDTH) lastExpandedWidth = currentWidth;
-            }
-            persistLeftPanePrefs();
-            scheduleSplitterLayout();
-        };
-
-        const onSplitterMouseDown = (ev) => {
-            if (ev.button !== 0) return;
+        // Splitter dragging
+        let splitterDragging = false;
+        let splitterStart = { x: 0, width: 0 };
+        const onSplitterPointerDown = (ev) => {
+            splitterDragging = true;
+            splitterStart = { x: ev.clientX, width: leftPane.getBoundingClientRect().width };
+            document.addEventListener('pointermove', onSplitterPointerMove, true);
+            document.addEventListener('pointerup', onSplitterPointerUp, true);
             ev.preventDefault();
-            const leftRect = leftCol.getBoundingClientRect();
-            dragStartX = ev.clientX;
-            dragStartWidth = leftRect && leftRect.width ? leftRect.width : (isLeftCollapsed ? lastExpandedWidth : MIN_LEFT_WIDTH);
-            isDraggingSplitter = true;
-            if (isLeftCollapsed) {
-                applyLeftPaneLayout(Math.max(dragStartWidth, MIN_LEFT_WIDTH));
-            }
-            setNoSelectState(true);
-            document.addEventListener('mousemove', onSplitterMouseMove, true);
-            document.addEventListener('mouseup', onSplitterMouseUp, true);
         };
-
-        const onSplitterDblClick = () => {
-            if (isLeftCollapsed) {
-                applyLeftPaneLayout(lastExpandedWidth || leftPanePrefs.width || 360);
-            } else {
-                collapseLeftPane();
-            }
-            persistLeftPanePrefs();
-            scheduleSplitterLayout();
+        const onSplitterPointerMove = (ev) => {
+            if (!splitterDragging) return;
+            const delta = ev.clientX - splitterStart.x;
+            const containerWidth = panel.getBoundingClientRect().width;
+            const newWidth = Math.min(Math.max(splitterStart.width + delta, 220), containerWidth - 260);
+            leftPane.style.width = `${newWidth}px`;
+            leftPane.style.flex = '0 0 auto';
+            persistLeftWidth(newWidth);
         };
-
-        const onSplitterKeyDown = (ev) => {
-            if (ev.key === 'Enter' || ev.key === ' ') {
-                ev.preventDefault();
-                onSplitterDblClick();
-            }
+        const onSplitterPointerUp = () => {
+            splitterDragging = false;
+            document.removeEventListener('pointermove', onSplitterPointerMove, true);
+            document.removeEventListener('pointerup', onSplitterPointerUp, true);
         };
+        splitter.addEventListener('pointerdown', onSplitterPointerDown);
+        panel._splitterElement = splitter;
+        panel._splitterHandlers = { onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp };
 
-        splitterHandle.addEventListener('mousedown', onSplitterMouseDown);
-        splitterHandle.addEventListener('dblclick', onSplitterDblClick);
-        splitterHandle.addEventListener('keydown', onSplitterKeyDown);
-        tooltip._splitterHandlers = { splitterHandle, onSplitterMouseDown, onSplitterMouseMove, onSplitterMouseUp, onSplitterDblClick, onSplitterKeyDown, setNoSelectState };
+        if (typeof savedLeftWidth === 'number' && savedLeftWidth > 200) {
+            leftPane.style.width = `${savedLeftWidth}px`;
+            leftPane.style.flex = '0 0 auto';
+        }
 
-        panel.appendChild(headerRow);
-        panel.appendChild(contentWrapper);
-
-        tooltip.style.cssText = 'position:absolute; z-index:2147483647; pointer-events:none; isolation:isolate; contain:layout style paint; background:transparent; border:none; box-shadow:none; display:inline-flex; align-items:center; justify-content:center; padding:0; width:auto; height:auto;';
-        icon.style.pointerEvents = 'auto'; panel.style.pointerEvents = 'auto';
-        // Ensure tooltip is the last child of body to avoid stacking issues
-        document.body.appendChild(tooltip);
-
-        // Inject styles into document head
-        try {
-            const styleId = 'etr-tooltip-styles';
-            if (!document.getElementById(styleId)) {
-                const style = document.createElement('style');
-                style.id = styleId;
-                style.textContent = `
-                #etranslate-panel { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; color: #eee; transition: opacity 160ms ease; opacity:0; }
-                .etr-panel-show { opacity:1; }
-                .etr-content-wrapper { position:relative; display:flex; align-items:stretch; gap:0; }
-                .etr-splitter-handle { position:relative; }
-                .etr-splitter-handle::before { content:''; position:absolute; inset:8px 1px; border-radius:2px; background:rgba(220,230,255,0.08); transition:background 160ms ease; }
-                .etr-splitter-handle:hover { background:rgba(120,130,150,0.48); }
-                .etr-splitter-handle:hover::before { background:rgba(220,230,255,0.18); }
-                .etr-splitter-handle.etr-handle-collapsed { background:rgba(120,130,150,0.42); }
-                .etr-splitter-handle.etr-handle-collapsed::before { background:rgba(220,230,255,0.16); }
-                .etr-splitter-handle:focus-visible { outline:2px solid rgba(255,255,255,0.35); outline-offset:2px; }
-                .etr-left-tabs button { font-size:13px; }
-                .etr-left-col { background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius:6px; display:flex; flex-direction:column; }
-                .etr-left-col.collapsed { display:none !important; }
-                .etr-right-col { background: linear-gradient(180deg, rgba(0,0,0,0.03), rgba(255,255,255,0.01)); border-radius:6px; display:flex; flex-direction:column; }
-                .etr-left-col div, .etr-left-col pre { font-size:13px; line-height:1.6; color:#e6e6e6; }
-                .etr-left-col pre { background: rgba(0,0,0,0.03); padding:10px; border-radius:6px; }
-                #etranslate-panel ::-webkit-scrollbar { height:8px; width:8px; }
-                #etranslate-panel ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius:6px; }
-                #etranslate-panel ::-webkit-scrollbar-track { background: transparent; }
-                .etr-left-col, .etr-right-col { box-shadow: inset 0 0 0 1px rgba(255,255,255,0.02); }
-                .etr-no-select, .etr-no-select * { user-select: none !important; }
-                /* strong isolation */
-                #etranslate-tooltip { isolation: isolate; contain: layout style paint; z-index: 2147483647; }
-                #etranslate-panel { z-index: 2147483647; }
-                `;
-                document.head.appendChild(style);
-            }
-        } catch (e) { }
-
-        // Tab switching logic (consolidated)
-        // Default: think tab shown, original collapsed. Persist user's original-tab expanded choice in localStorage (local only, no cloud sync).
-        let currentTab = 'think'; // default to think
-        const localStorageKey = 'etr_left_original_expanded';
-        try {
-            const stored = localStorage.getItem(localStorageKey);
-            if (stored === '1') {
-                // user previously expanded original -> show it
-                currentTab = 'original';
-            } else {
-                currentTab = 'think';
-            }
-        } catch (e) { currentTab = 'think'; }
-
-        const applyTabState = () => {
-            if (currentTab === 'original') {
-                originalTextDiv.style.display = 'block';
-                thinkPre.style.display = 'none';
-                thinkToolbar.style.display = 'none';
-                originalTab.style.background = '#777';
-                thinkTab.style.background = '#666';
-            } else {
-                originalTextDiv.style.display = 'none';
-                thinkPre.style.display = 'block';
-                thinkToolbar.style.display = 'flex';
-                thinkTab.style.background = '#777';
-                originalTab.style.background = '#666';
-            }
+        // Panel dragging
+        let isDragging = false;
+        let dragOrigin = null;
+        const onHeaderPointerDown = (ev) => {
+            if (ev.target === closeBtn || closeBtn.contains(ev.target)) return;
+            isDragging = true;
+            header.style.cursor = 'grabbing';
+            const rect = panel.getBoundingClientRect();
+            dragOrigin = {
+                x: ev.clientX,
+                y: ev.clientY,
+                left: rect.left + (window.scrollX || window.pageXOffset || 0),
+                top: rect.top + (window.scrollY || window.pageYOffset || 0)
+            };
+            document.addEventListener('pointermove', onHeaderPointerMove, true);
+            document.addEventListener('pointerup', onHeaderPointerUp, true);
+            ev.preventDefault();
         };
+        const onHeaderPointerMove = (ev) => {
+            if (!isDragging || !dragOrigin) return;
+            const deltaX = ev.clientX - dragOrigin.x;
+            const deltaY = ev.clientY - dragOrigin.y;
+            const width = panel.getBoundingClientRect().width;
+            const height = panel.getBoundingClientRect().height;
+            const clamped = clampToViewport(dragOrigin.left + deltaX, dragOrigin.top + deltaY, width, height, 12);
+            panel.style.left = `${clamped.left}px`;
+            panel.style.top = `${clamped.top}px`;
+        };
+        const onHeaderPointerUp = () => {
+            if (!isDragging) return;
+            isDragging = false;
+            header.style.cursor = 'grab';
+            document.removeEventListener('pointermove', onHeaderPointerMove, true);
+            document.removeEventListener('pointerup', onHeaderPointerUp, true);
+            const rect = panel.getBoundingClientRect();
+            const left = rect.left + (window.scrollX || window.pageXOffset || 0);
+            const top = rect.top + (window.scrollY || window.pageYOffset || 0);
+            const clamped = clampToViewport(left, top, rect.width, rect.height, 12);
+            panel.style.left = `${clamped.left}px`;
+            panel.style.top = `${clamped.top}px`;
+            persistPanelPos({ left: clamped.left, top: clamped.top });
+        };
+        header.addEventListener('pointerdown', onHeaderPointerDown);
+        panel._headerElement = header;
+        panel._dragHandlers = { onHeaderPointerDown, onHeaderPointerMove, onHeaderPointerUp };
 
-        originalTab.addEventListener('click', () => {
-            currentTab = 'original';
-            try { localStorage.setItem(localStorageKey, '1'); } catch (e) { }
-            applyTabState();
+        const resizeObserver = new ResizeObserver((entries) => {
+            if (!entries || !entries[0]) return;
+            const contentRect = entries[0].contentRect;
+            const size = { width: Math.round(contentRect.width), height: Math.round(contentRect.height) };
+            savedPanelSize = size;
+            persistPanelSize(size);
         });
-        thinkTab.addEventListener('click', () => {
-            currentTab = 'think';
-            try { localStorage.setItem(localStorageKey, '0'); } catch (e) { }
-            applyTabState();
-        });
-        const scheduleInitialLayout = () => { scheduleSplitterLayout(); };
+        try { resizeObserver.observe(panel); } catch (e) { }
+        panel._resizeObserver = resizeObserver;
 
-        // apply initial state
-        applyTabState();
-        scheduleInitialLayout();
-        const onDocPointerDown = (ev) => {
-            try {
-                const target = ev.target;
-                const inIcon = tooltip && tooltip.contains ? tooltip.contains(target) : false;
-                const inPanel = panel && panel.contains ? panel.contains(target) : false;
-                if (!inIcon && !inPanel) {
-                    _removeTooltipImpl({ clearSelection: false });
-                }
-            } catch (e) { }
+        const ensureVisible = () => {
+            const rect = panel.getBoundingClientRect();
+            const clamped = clampToViewport(rect.left + (window.scrollX || window.pageXOffset || 0), rect.top + (window.scrollY || window.pageYOffset || 0), rect.width, rect.height, 12);
+            panel.style.left = `${clamped.left}px`;
+            panel.style.top = `${clamped.top}px`;
+            persistPanelPos({ left: clamped.left, top: clamped.top });
         };
-        const onDocKeyDown = (ev) => {
-            try { if (ev.key === 'Escape' || ev.key === 'Esc') _removeTooltipImpl({ clearSelection: false }); } catch (e) { }
-        };
-        document.addEventListener('pointerdown', onDocPointerDown, { passive: true });
-        document.addEventListener('keydown', onDocKeyDown, { passive: true });
-        tooltip._outsideHandlers = { onDocPointerDown, onDocKeyDown };
 
-        // position icon
-        (function setIconPosition() {
-            const anchor = resolveAnchorPoint(position);
-            const iconSize = 32; const iconHalf = iconSize / 2;
-            let left = anchor.pageX - iconHalf; let top = anchor.pageY - iconHalf;
-            const selectionRect = getSelectionRect();
-            if (selectionRect) {
-                const iconRect = { left, top, right: left + iconSize, bottom: top + iconSize };
-                const overlap = !(iconRect.right < selectionRect.left || iconRect.left > selectionRect.right || iconRect.bottom < selectionRect.top || iconRect.top > selectionRect.bottom);
-                if (overlap) {
-                    const gap = 8;
-                    const candidates = [
-                        { left: selectionRect.right + gap, top: selectionRect.top },
-                        { left: selectionRect.left - iconSize - gap, top: selectionRect.top },
-                        { left: selectionRect.left, top: selectionRect.top - iconSize - gap },
-                        { left: selectionRect.left, top: selectionRect.bottom + gap }
-                    ];
-                    let best = null;
-                    for (const candidate of candidates) {
-                        const clamped = clampToViewport(candidate.left, candidate.top, iconSize, iconSize, 8);
-                        const adjustment = Math.abs(clamped.left - candidate.left) + Math.abs(clamped.top - candidate.top);
-                        if (!best || adjustment < best.adjustment) { best = { left: clamped.left, top: clamped.top, adjustment }; if (adjustment === 0) break; }
-                    }
-                    if (best) { left = best.left; top = best.top; }
-                }
-            }
-            const finalPos = clampToViewport(left, top, iconSize, iconSize, 8);
-            tooltip.style.left = finalPos.left + 'px'; tooltip.style.top = finalPos.top + 'px';
-        })();
-
-        tooltip.icon = icon; tooltip.panel = panel; tooltip.statusSpan = statusSpan; tooltip.resultBlock = resultBlock; tooltip.autoTranslateCheckbox = autoTranslateCheckbox; tooltip._headerRow = headerRow;
-
-        // expand & translate
-        const expandAndTranslate = () => {
-            if (tooltip.dataset.isExpanded === 'true') return;
-            tooltip.dataset.isExpanded = 'true';
-            if (!panel.parentNode) {
-                try { document.body.appendChild(panel); } catch (e) { }
-            }
-            panel.style.display = 'flex';
-            panel.style.visibility = 'hidden';
-            icon.style.display = 'none';
-            panel.style.pointerEvents = 'auto';
-            icon.style.pointerEvents = 'none';
-            tooltip.style.pointerEvents = 'none';
-            panel.style.opacity = '1'; // force visible
-            try { panel.classList.add('etr-panel-show'); } catch (e) { }
-            scheduleSplitterLayout();
-
-            // keep original and think collapsed by default; user can open when needed
-
-            const panelRect = panel.getBoundingClientRect();
-            const panelWidth = panelRect.width || savedPanelSize.width;
-            const panelHeight = panelRect.height || savedPanelSize.height;
-            const margin = 12; const anchor = resolveAnchorPoint(position); const selectionRect = getSelectionRect();
-
-            const candidatePositions = [];
-            if (selectionRect) {
-                const centerLeft = selectionRect.left + (selectionRect.width - panelWidth) / 2;
-                // Prefer left-of-selection first for better comparison UX
-                candidatePositions.push({ left: selectionRect.left - panelWidth - margin, top: selectionRect.top });
-                candidatePositions.push({ left: centerLeft, top: selectionRect.bottom + margin });
-                candidatePositions.push({ left: centerLeft, top: selectionRect.top - panelHeight - margin });
-                candidatePositions.push({ left: selectionRect.right + margin, top: selectionRect.top });
-            }
-            candidatePositions.push({ left: anchor.pageX + margin, top: anchor.pageY + margin });
-            candidatePositions.push({ left: anchor.pageX - panelWidth - margin, top: anchor.pageY + margin });
-            candidatePositions.push({ left: anchor.pageX + margin, top: anchor.pageY - panelHeight - margin });
-            candidatePositions.push({ left: anchor.pageX - panelWidth - margin, top: anchor.pageY - panelHeight - margin });
-
-            let bestPlacement = null; let bestAdjustment = Number.POSITIVE_INFINITY;
-            const fallback = clampToViewport(anchor.pageX + margin, anchor.pageY + margin, panelWidth, panelHeight, margin);
-            for (const pos of candidatePositions) {
-                const clamped = clampToViewport(pos.left, pos.top, panelWidth, panelHeight, margin);
-                const adjustment = Math.abs(clamped.left - pos.left) + Math.abs(clamped.top - pos.top);
-                if (adjustment < bestAdjustment) { bestAdjustment = adjustment; bestPlacement = clamped; if (adjustment === 0) break; }
-            }
-            if (!bestPlacement) bestPlacement = fallback;
+        const placePanel = () => {
+            const margin = 16;
+            let left = null;
+            let top = null;
+            const width = panel.getBoundingClientRect().width;
+            const height = panel.getBoundingClientRect().height;
 
             if (savedPanelPos && typeof savedPanelPos.left === 'number' && typeof savedPanelPos.top === 'number') {
-                try {
-                    // best-effort visibility check
-                    const clampedSaved = clampToViewport(savedPanelPos.left, savedPanelPos.top, panelWidth, panelHeight, margin);
-                    const savedAdjustment = Math.abs(clampedSaved.left - savedPanelPos.left) + Math.abs(clampedSaved.top - savedPanelPos.top);
-                    if (savedAdjustment < 120) bestPlacement = clampedSaved;
-                } catch (e) { }
+                left = savedPanelPos.left;
+                top = savedPanelPos.top;
+            } else if (position && (typeof position.pageX === 'number' || typeof position.pageY === 'number')) {
+                const anchor = resolveAnchorPoint(position);
+                left = anchor.pageX + margin;
+                top = anchor.pageY + margin;
+            } else {
+                const viewLeft = (window.scrollX || window.pageXOffset || 0) + ((window.innerWidth || document.documentElement.clientWidth || width) - width) / 2;
+                const viewTop = (window.scrollY || window.pageYOffset || 0) + ((window.innerHeight || document.documentElement.clientHeight || height) - height) / 3;
+                left = viewLeft;
+                top = viewTop;
             }
 
-            panel.style.left = bestPlacement.left + 'px';
-            panel.style.top = bestPlacement.top + 'px';
-            panel.style.visibility = 'visible';
-            scheduleSplitterLayout();
-
-            const handleResize = (entries) => {
-                if (!entries || !entries[0]) return;
-                const newSize = entries[0].contentRect;
-                savedPanelSize.width = newSize.width; savedPanelSize.height = newSize.height;
-                savePanelSizeDebounced(savedPanelSize);
-                scheduleSplitterLayout();
-            };
-
-            const resizeObserver = new ResizeObserver(handleResize);
-            resizeObserver.observe(panel); tooltip._resizeObserver = resizeObserver;
-
-            // dragging
-            let dragging = false; let dragStart = { x: 0, y: 0 }; let startPos = { left: 0, top: 0 };
-            const onPointerDown = (ev) => {
-                try { if (ev.button && ev.button !== 0) return; } catch (e) { }
-                dragging = true;
-                dragStart = { x: ev.pageX, y: ev.pageY };
-                const rect = panel.getBoundingClientRect();
-                startPos = {
-                    left: rect.left + (window.scrollX || window.pageXOffset),
-                    top: rect.top + (window.scrollY || window.pageYOffset)
-                };
-                document.addEventListener('pointermove', onPointerMove, { passive: false });
-                document.addEventListener('pointerup', onPointerUp, { passive: true });
-                ev.preventDefault();
-            };
-            const onPointerMove = (ev) => {
-                if (!dragging) return;
-                ev.preventDefault();
-                const dx = ev.pageX - dragStart.x;
-                const dy = ev.pageY - dragStart.y;
-                const rect = panel.getBoundingClientRect();
-                const candidateLeft = startPos.left + dx;
-                const candidateTop = startPos.top + dy;
-                const clamped = clampToViewport(candidateLeft, candidateTop, rect.width, rect.height, 12);
-                panel.style.left = clamped.left + 'px';
-                panel.style.top = clamped.top + 'px';
-            };
-            const onPointerUp = (ev) => {
-                if (!dragging) return;
-                dragging = false;
-                document.removeEventListener('pointermove', onPointerMove);
-                document.removeEventListener('pointerup', onPointerUp);
-                try {
-                    const rect = panel.getBoundingClientRect();
-                    const left = rect.left + (window.scrollX || window.pageXOffset);
-                    const top = rect.top + (window.scrollY || window.pageYOffset);
-                    const clamped = clampToViewport(left, top, rect.width, rect.height, 12);
-                    savedPanelPos = { left: clamped.left, top: clamped.top };
-                    panel.style.left = clamped.left + 'px';
-                    panel.style.top = clamped.top + 'px';
-                    savePanelPosDebounced(savedPanelPos);
-                } catch (e) { }
-            };
-            try {
-                headerRow.style.cursor = 'move';
-                headerRow.addEventListener('pointerdown', onPointerDown);
-                tooltip._dragHandlers = { onPointerDown, onPointerMove, onPointerUp };
-            } catch (e) { }
-
-            // start translation via translate module
-            try { if (translate && typeof translate.startTranslation === 'function') translate.startTranslation(tooltip, { thinkPre, thinkDetails: null }); else if (window.etr_translate && typeof window.etr_translate.startTranslation === 'function') window.etr_translate.startTranslation(tooltip, { thinkPre, thinkDetails: null }); } catch (e) { console.warn('启动翻译失败', e); }
+            const clamped = clampToViewport(left, top, width, height, margin);
+            panel.style.left = `${clamped.left}px`;
+            panel.style.top = `${clamped.top}px`;
+            persistPanelPos({ left: clamped.left, top: clamped.top });
         };
 
-        icon.onclick = expandAndTranslate;
-        // Only expand if explicitly requested by caller (isExpanded) or via icon click.
-        try {
-            if (isExpanded) expandAndTranslate();
-        } catch (e) { }
-        autoTranslateCheckbox.onchange = (e) => {
-            isAutoTranslateEnabled = e.target.checked;
+        requestAnimationFrame(() => {
+            placePanel();
+            panel.classList.add('etr-visible');
+        });
+
+        attachOutsideDismiss(panel, () => { if (onClose) onClose(); else _removePanelImpl(); });
+
+        autoCheckbox.addEventListener('change', (ev) => {
+            isAutoTranslateEnabled = !!ev.target.checked;
             try { storageSet('sync', { isAutoTranslateEnabled }); } catch (err) { try { storageSetFallback({ isAutoTranslateEnabled }); } catch (ee) { } }
-        };
-
-        const updateCopyBtnState = () => {
-            try {
-                const hasResult = resultBlock && resultBlock.textContent && resultBlock.textContent.trim().length > 0;
-                const hasThink = thinkPre && thinkPre.textContent && thinkPre.textContent.trim().length > 0;
-                copyBtn.disabled = !(hasResult || hasThink);
-                downloadBtn.disabled = !hasThink;
-            } catch (e) { }
-        };
-        try { if (thinkPre) thinkPre._updateCopyBtn = updateCopyBtnState; } catch (e) { }
-        updateCopyBtnState();
-
-        copyBtn.addEventListener('click', async () => {
-            let txt = '';
-            try { if (resultBlock && resultBlock.textContent && resultBlock.textContent.trim().length > 0) txt = resultBlock.textContent; else if (thinkPre && thinkPre.textContent) txt = thinkPre.textContent; } catch (e) { txt = ''; }
-            if (!txt) return;
-            try {
-                if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(txt);
-                else { const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.left = '-9999px'; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
-                statusSpan.textContent = '已复制到剪贴板'; statusSpan.style.color = '#188038'; setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 1200);
-            } catch (err) { statusSpan.textContent = '复制失败: ' + (err && err.message ? err.message : String(err)); statusSpan.style.color = '#d93025'; setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 2000); }
         });
 
-        downloadBtn.addEventListener('click', () => {
-            const txt = (thinkPre && thinkPre.textContent) ? thinkPre.textContent : '';
-            if (!txt) return;
-            try { const blob = new Blob([txt], { type: 'text/plain;charset=utf-8' }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = `etr-think-${Date.now()}.txt`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000); statusSpan.textContent = '已开始下载'; statusSpan.style.color = '#188038'; setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 1200); } catch (err) { statusSpan.textContent = '下载失败: ' + (err && err.message ? err.message : String(err)); statusSpan.style.color = '#d93025'; setTimeout(() => { statusSpan.textContent = ''; statusSpan.style.color = '#bbb'; }, 2000); }
-        });
+        // Connect to translation module
+        panel.resultBlock = resultBlock;
+        panel.statusSpan = statusSpan;
+        panel._infoRow = infoRow;
+        panel.thinkPre = thinkScroll;
 
-        return tooltip;
+        const translateOpts = { thinkPre: thinkScroll };
+        try {
+            if (translate && typeof translate.startTranslation === 'function') {
+                translate.startTranslation(panel, translateOpts);
+            } else if (window.etr_translate && typeof window.etr_translate.startTranslation === 'function') {
+                window.etr_translate.startTranslation(panel, translateOpts);
+            }
+        } catch (err) {
+            console.warn('启动翻译失败:', err);
+            statusSpan.textContent = '启动翻译失败';
+            statusSpan.style.color = '#ff8080';
+        }
+
+        panel.ensureVisible = ensureVisible;
+
+        return panel;
     }
 
-    function _removeTooltipImpl(options = {}) {
-        const { clearSelection = false } = options || {};
-        const existing = document.getElementById('etranslate-tooltip');
-        if (existing) {
-            try {
-                if (existing.isTranslating) {
-                    console.log('正在移除正在翻译的 tooltip');
-                }
-            } catch (e) { }
-            try {
-                if (existing._resizeObserver) {
-                    try { existing._resizeObserver.disconnect(); } catch (e) { }
-                    existing._resizeObserver = null;
-                }
-            } catch (e) { }
-            try {
-                if (existing._headerRow && existing._dragHandlers) {
-                    try { existing._headerRow.removeEventListener('pointerdown', existing._dragHandlers.onPointerDown); } catch (e) { }
-                    try { document.removeEventListener('pointermove', existing._dragHandlers.onPointerMove); } catch (e) { }
-                    try { document.removeEventListener('pointerup', existing._dragHandlers.onPointerUp); } catch (e) { }
-                    existing._dragHandlers = null;
-                }
-            } catch (e) { }
-            try {
-                // clear any inline handlers and references to help GC
-                if (existing.icon) {
-                    try { existing.icon.onclick = null; existing.icon.onmouseover = null; existing.icon.onmouseout = null; } catch (e) { }
-                    existing.icon = null;
-                }
-                if (existing.panel) {
-                    try {
-                        if (existing.panel.parentNode) existing.panel.parentNode.removeChild(existing.panel);
-                    } catch (e) { try { existing.panel.remove(); } catch (ee) { } }
-                    try {
-                        existing.panel.style.display = 'none';
-                        existing.panel.style.visibility = 'hidden';
-                    } catch (e) { }
-                    try { existing.panel.classList.remove('etr-panel-show'); } catch (e) { }
-                    try { existing.panel._someRef = null; } catch (e) { }
-                    existing.panel = null;
-                }
-            } catch (e) { }
-            try {
-                if (existing._splitterHandlers) {
-                    const { splitterHandle, onSplitterMouseDown, onSplitterMouseMove, onSplitterMouseUp, onSplitterDblClick, onSplitterKeyDown, setNoSelectState } = existing._splitterHandlers;
-                    if (splitterHandle) {
-                        try { splitterHandle.removeEventListener('mousedown', onSplitterMouseDown); } catch (e) { }
-                        try { splitterHandle.removeEventListener('dblclick', onSplitterDblClick); } catch (e) { }
-                        try { splitterHandle.removeEventListener('keydown', onSplitterKeyDown); } catch (e) { }
-                    }
-                    try { document.removeEventListener('mousemove', onSplitterMouseMove, true); } catch (e) { }
-                    try { document.removeEventListener('mouseup', onSplitterMouseUp, true); } catch (e) { }
-                    if (typeof setNoSelectState === 'function') {
-                        try { setNoSelectState(false); } catch (e) { }
-                    }
-                    existing._splitterHandlers = null;
-                }
-            } catch (e) { }
-            try {
-                if (existing._outsideHandlers) {
-                    try { document.removeEventListener('pointerdown', existing._outsideHandlers.onDocPointerDown); } catch (e) { }
-                    try { document.removeEventListener('keydown', existing._outsideHandlers.onDocKeyDown); } catch (e) { }
-                    existing._outsideHandlers = null;
-                }
-            } catch (e) { }
-            try { document.body.classList.remove('etr-no-select'); } catch (e) { }
-            try { existing.remove(); } catch (e) { }
+    function _removePanelImpl(options = {}) {
+        const existing = document.getElementById('etranslate-panel');
+        if (!existing) {
+            if (options && options.clearSelection) {
+                try { const sel = window.getSelection(); if (sel && typeof sel.removeAllRanges === 'function') sel.removeAllRanges(); } catch (e) { }
+            }
+            return null;
         }
-        if (clearSelection) { try { const s = window.getSelection(); if (s && typeof s.removeAllRanges === 'function') s.removeAllRanges(); } catch (e) { } }
+
+        detachOutsideDismiss(existing);
+
+        try {
+            if (existing._resizeObserver) {
+                try { existing._resizeObserver.disconnect(); } catch (e) { }
+                existing._resizeObserver = null;
+            }
+        } catch (e) { }
+
+        try {
+            if (existing._dragHandlers) {
+                const { onHeaderPointerDown, onHeaderPointerMove, onHeaderPointerUp } = existing._dragHandlers;
+                if (existing._headerElement) {
+                    existing._headerElement.removeEventListener('pointerdown', onHeaderPointerDown);
+                }
+                document.removeEventListener('pointermove', onHeaderPointerMove, true);
+                document.removeEventListener('pointerup', onHeaderPointerUp, true);
+                existing._dragHandlers = null;
+                existing._headerElement = null;
+            }
+        } catch (e) { }
+
+        try {
+            if (existing._splitterHandlers) {
+                const { onSplitterPointerDown, onSplitterPointerMove, onSplitterPointerUp } = existing._splitterHandlers;
+                if (existing._splitterElement) {
+                    existing._splitterElement.removeEventListener('pointerdown', onSplitterPointerDown);
+                }
+                document.removeEventListener('pointermove', onSplitterPointerMove, true);
+                document.removeEventListener('pointerup', onSplitterPointerUp, true);
+                existing._splitterHandlers = null;
+                existing._splitterElement = null;
+            }
+        } catch (e) { }
+
+        try { existing.remove(); } catch (e) { }
+
+        if (options && options.clearSelection) {
+            try { const sel = window.getSelection(); if (sel && typeof sel.removeAllRanges === 'function') sel.removeAllRanges(); } catch (e) { }
+        }
+
+        return null;
     }
 
     window.etr_ui = window.etr_ui || {};
-    window.etr_ui._createTooltipImpl = _createTooltipImpl;
-    try { existing.dataset.isExpanded = 'false'; } catch (e) { }
-    window.etr_ui._removeTooltipImpl = _removeTooltipImpl;
-    window.etr_ui.createTooltip = function (s, p, e) { return window.etr_ui._createTooltipImpl(s, p, e); };
-    window.etr_ui.removeTooltip = function (o) { return window.etr_ui._removeTooltipImpl(o); };
-
+    window.etr_ui.createPanel = _createPanelImpl;
+    window.etr_ui.removePanel = _removePanelImpl;
+    window.etr_ui.createTooltip = _createPanelImpl;
+    window.etr_ui.removeTooltip = _removePanelImpl;
 })();
