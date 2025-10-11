@@ -76,17 +76,45 @@
         try {
             const sel = window.getSelection();
             if (!sel || sel.rangeCount === 0) return null;
-            const rect = sel.getRangeAt(0).getBoundingClientRect();
-            if (!rect || (!rect.width && !rect.height)) return null;
+            const range = sel.getRangeAt(0);
+            let rect = null;
+            try {
+                rect = range.getBoundingClientRect();
+            } catch (e) { rect = null; }
+
+            // If boundingClientRect is empty, try getClientRects to find a usable fragment
+            if (!rect || (!rect.width && !rect.height)) {
+                try {
+                    const rects = range.getClientRects();
+                    for (let i = 0; i < rects.length; i++) {
+                        const r = rects[i];
+                        if (r && (r.width || r.height)) { rect = r; break; }
+                    }
+                } catch (e) { /* ignore */ }
+            }
+
             const { sx, sy } = getViewportState();
-            return {
-                left: rect.left + sx,
-                top: rect.top + sy,
-                right: rect.right + sx,
-                bottom: rect.bottom + sy,
-                width: rect.width,
-                height: rect.height
-            };
+            if (rect && (rect.width || rect.height)) {
+                return {
+                    left: rect.left + sx,
+                    top: rect.top + sy,
+                    right: rect.right + sx,
+                    bottom: rect.bottom + sy,
+                    width: rect.width,
+                    height: rect.height
+                };
+            }
+
+            // As a last resort, if selection exists but no rects (some pages clear selection visibility),
+            // use the last mouse position as a tiny anchor so tooltip can be placed near the interaction point.
+            try {
+                if (lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number') {
+                    const px = lastMouse.x; const py = lastMouse.y; const size = 4;
+                    return { left: px + sx - size / 2, top: py + sy - size / 2, right: px + sx + size / 2, bottom: py + sy + size / 2, width: size, height: size };
+                }
+            } catch (e) { /* ignore */ }
+
+            return null;
         } catch (e) {
             return null;
         }
@@ -121,8 +149,21 @@
 
     function isInteractiveElement(target) {
         if (!target || !target.closest) return false;
+        // Allow pages to opt-in to enable translation on otherwise interactive elements
+        // by adding the attribute `data-etr-allow-selection` on the element or any ancestor,
+        // or by adding the class `etr-allow-selection`.
+        try {
+            if (target.closest('[data-etr-allow-selection], .etr-allow-selection')) {
+                return false;
+            }
+        } catch (e) { /* ignore */ }
         const interactiveSelector = 'a, button, input, textarea, select, [contenteditable="true"], [role="button"], [onclick]';
-        return !!target.closest(interactiveSelector);
+        let match = null;
+        try { match = target.closest(interactiveSelector); } catch (e) { match = null; }
+        if (match) {
+            return true;
+        }
+        return false;
     }
 
     // keep last mouse updated (used by anchor resolution)

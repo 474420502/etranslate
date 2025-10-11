@@ -118,6 +118,22 @@ storageGet('sync', ['isAutoTranslateEnabled'], (result) => {
 
 // panel size/position persistence moved to ui/tooltip.js
 
+// 自动注入：对常见的 header / navbar 容器打上允许划词的标记，
+// 以便在这些区域内也能触发划词翻译（如果页面没有权限修改源码时使用）。
+// 会在 DOMContentLoaded 触发，优先注入常见选择器；风险较低且可被页面覆盖。
+document.addEventListener('DOMContentLoaded', () => {
+    try {
+        // Narrow injection to only the most likely containers to avoid unexpected side effects
+        const selectors = ['#masthead', '.site-header', '.navbar'];
+        const nodes = document.querySelectorAll(selectors.join(','));
+        nodes.forEach(el => {
+            try {
+                if (el && el.setAttribute) el.setAttribute('data-etr-allow-selection', '1');
+            } catch (e) { /* ignore per-element errors */ }
+        });
+    } catch (e) { /* ignore overall errors */ }
+});
+
 const storageChangeEvent = extensionAPI && extensionAPI.storage && extensionAPI.storage.onChanged;
 if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') {
     storageChangeEvent.addListener((changes, area) => {
@@ -219,9 +235,22 @@ document.addEventListener('mouseup', async function (event) {
         return;
     }
 
-    // 如果鼠标释放发生在交互元素上（链接、按钮、输入框、可编辑区域），不要创建 tooltip
+    // 先读取选中文本（用于允许在某些交互元素上放行，例如导航中的 <a>）
+    const selectedTextEarly = getSelectedText();
+    const isSelectionCollapsedEarly = !window.getSelection() || window.getSelection().isCollapsed;
+    const hasValidTextEarly = !isSelectionCollapsedEarly && selectedTextEarly.length >= 2 && /[\w\u4e00-\u9fff]/.test(selectedTextEarly);
+
+    // 如果鼠标释放发生在交互元素上（链接、按钮、输入框、可编辑区域），通常不要创建 tooltip。
+    // 但对于 <a> 链接：如果用户确实做了有效的选区（hasValidTextEarly），我们放行以显示 tooltip，
+    // 避免影响输入控件或可编辑区域的交互行为。
     if (isInteractiveElement(event.target)) {
-        return;
+        try {
+            const anchor = event.target && event.target.closest ? event.target.closest('a') : null;
+            const allowOnAnchorSelection = !!(anchor && hasValidTextEarly);
+            if (!allowOnAnchorSelection) return;
+        } catch (e) {
+            return;
+        }
     }
 
     // 新增：只处理左键释放
@@ -248,7 +277,8 @@ document.addEventListener('mouseup', async function (event) {
         }
     } catch (e) { /* ignore */ }
 
-    const selectedText = getSelectedText();
+    // 若之前已读取选中文本，复用它；否则再读取
+    const selectedText = (typeof selectedTextEarly !== 'undefined') ? selectedTextEarly : getSelectedText();
     const isSelectionCollapsed = !window.getSelection() || window.getSelection().isCollapsed;
 
     const hasValidText = !isSelectionCollapsed && selectedText.length >= 2 && /[\w\u4e00-\u9fff]/.test(selectedText);
@@ -286,7 +316,17 @@ document.addEventListener('mouseup', async function (event) {
     selectionStableTimer = setTimeout(() => {
         try {
             const cur = getSelectedText();
-            if (cur !== lastSelectionSnapshot) return; // 选区已变，放弃
+            if (cur !== lastSelectionSnapshot) {
+                // If page cleared selection immediately (cur is empty) but we had a valid snapshot,
+                // fall back to using the last snapshot and mouseup anchor so tooltip can still appear.
+                if (!cur && lastSelectionSnapshot && lastMouseupEventData) {
+                    try {
+                        const allowAutoExpand = isAutoTranslateEnabled;
+                        createTooltip(lastSelectionSnapshot, lastMouseupEventData, allowAutoExpand);
+                    } catch (e) { }
+                }
+                return; // otherwise give up
+            }
 
             // 自动翻译速率限制：仅针对自动展开逻辑
             let allowAutoExpand = isAutoTranslateEnabled;
