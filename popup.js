@@ -64,6 +64,8 @@ document.addEventListener('DOMContentLoaded', () => {
         openai: createDefaultOpenAISettings()
     };
 
+    let enableSelectionTooltipCheckbox = null;
+
     const extensionAPI = (() => {
         if (typeof chrome !== 'undefined' && chrome) return chrome;
         if (typeof browser !== 'undefined' && browser) return browser;
@@ -644,6 +646,15 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         applyServiceSettings(storedServiceType, { reloadModels: storedServiceType === 'ollama' });
+        // bind the new tooltip setting if present
+        try {
+            enableSelectionTooltipCheckbox = document.getElementById('enableSelectionTooltip');
+            if (enableSelectionTooltipCheckbox) {
+                // default true when undefined
+                const enabled = (result.enableSelectionTooltip === undefined) ? true : !!result.enableSelectionTooltip;
+                enableSelectionTooltipCheckbox.checked = enabled;
+            }
+        } catch (e) { }
     });
 
     saveButton.addEventListener('click', () => {
@@ -709,6 +720,13 @@ document.addEventListener('DOMContentLoaded', () => {
             ollamaSettings: ollamaToSave,
             openaiSettings: openaiToSave
         };
+
+        // include tooltip enable setting
+        try {
+            if (enableSelectionTooltipCheckbox) {
+                payload.enableSelectionTooltip = !!enableSelectionTooltipCheckbox.checked;
+            }
+        } catch (e) { }
 
         storageSet(payload, () => {
             storageRemove(['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders', 'temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'], () => { });

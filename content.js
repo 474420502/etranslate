@@ -2,6 +2,7 @@
 
 let currentTooltip = null;
 let isAutoTranslateEnabled = false; // 用于存储自动翻译开关的状态
+let enableSelectionTooltip = true; // 新增：是否在选中时显示 tooltip（允许仅右键触发翻译）
 let lastSelectionText = '';
 let pointerDownInsideTooltip = false;
 
@@ -111,9 +112,10 @@ function isInteractiveElement(target) {
 }
 
 // --- 加载持久化数据 ---
-// 加载自动翻译开关状态及用户调整过的面板尺寸/位置（使用安全包装）
-storageGet('sync', ['isAutoTranslateEnabled'], (result) => {
+// 加载自动翻译开关状态及是否启用选中 tooltip
+storageGet('sync', ['isAutoTranslateEnabled', 'enableSelectionTooltip'], (result) => {
     try { isAutoTranslateEnabled = !!(result && result.isAutoTranslateEnabled); } catch (e) { /* ignore */ }
+    try { if (result && typeof result.enableSelectionTooltip !== 'undefined') enableSelectionTooltip = !!result.enableSelectionTooltip; } catch (e) { }
 });
 
 // panel size/position persistence moved to ui/tooltip.js
@@ -134,20 +136,27 @@ function lazyInjectHeaderIfNeeded(target) {
 const storageChangeEvent = extensionAPI && extensionAPI.storage && extensionAPI.storage.onChanged;
 if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') {
     storageChangeEvent.addListener((changes, area) => {
-        if (!changes || !changes.isAutoTranslateEnabled) return;
-        const newVal = !!changes.isAutoTranslateEnabled.newValue;
-        isAutoTranslateEnabled = newVal;
+        if (!changes) return;
         try {
-            if (newVal && currentTooltip && currentTooltip.dataset.isExpanded !== 'true') {
-                if (currentTooltip.icon && typeof currentTooltip.icon.click === 'function') {
-                    currentTooltip.icon.click();
-                } else if (currentTooltip.icon && typeof currentTooltip.icon.onclick === 'function') {
-                    currentTooltip.icon.onclick();
-                }
+            // handle auto-translate toggle
+            if (changes.isAutoTranslateEnabled) {
+                const newVal = !!changes.isAutoTranslateEnabled.newValue;
+                try { isAutoTranslateEnabled = newVal; } catch (e) { }
+                // if auto-translate was just enabled, expand current tooltip if present
+                try {
+                    if (newVal && currentTooltip && currentTooltip.dataset.isExpanded !== 'true') {
+                        if (currentTooltip.icon && typeof currentTooltip.icon.click === 'function') {
+                            currentTooltip.icon.click();
+                        } else if (currentTooltip.icon && typeof currentTooltip.icon.onclick === 'function') {
+                            currentTooltip.icon.onclick();
+                        }
+                    }
+                } catch (e) { console.warn('响应 isAutoTranslateEnabled 变化时出错:', e); }
             }
-        } catch (e) {
-            console.warn('响应 isAutoTranslateEnabled 变化时出错:', e);
-        }
+            if (changes.enableSelectionTooltip) {
+                try { enableSelectionTooltip = !!changes.enableSelectionTooltip.newValue; } catch (e) { }
+            }
+        } catch (e) { /* ignore */ }
     });
 }
 
@@ -322,7 +331,9 @@ document.addEventListener('mouseup', async function (event) {
                 if (!cur && lastSelectionSnapshot && lastMouseupEventData) {
                     try {
                         const allowAutoExpand = isAutoTranslateEnabled;
-                        createTooltip(lastSelectionSnapshot, lastMouseupEventData, allowAutoExpand);
+                        if (enableSelectionTooltip) {
+                            createTooltip(lastSelectionSnapshot, lastMouseupEventData, allowAutoExpand);
+                        }
                     } catch (e) { }
                 }
                 return; // otherwise give up
@@ -340,7 +351,9 @@ document.addEventListener('mouseup', async function (event) {
                     autoTranslateTimestamps.push(now);
                 }
             }
-            createTooltip(selectedText, lastMouseupEventData, allowAutoExpand);
+            if (enableSelectionTooltip) {
+                createTooltip(selectedText, lastMouseupEventData, allowAutoExpand);
+            }
         } catch (e) { /* ignore */ }
     }, STABLE_DELAY_MS);
 });

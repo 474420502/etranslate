@@ -40,6 +40,24 @@ body.panel > .settings-wrapper {
   flex-direction: column;
   gap: 18px;
   flex: 1 1 auto;
+  padding-bottom: 56px; /* ensure content isn't hidden behind sticky footer */
+}
+
+/* Sticky footer to keep Save button visible when the settings list is long */
+.settings-footer {
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(180deg, rgba(247,249,252,0) 0%, rgba(247,249,252,1) 60%);
+  padding: 10px 16px 16px; /* allow some breathing room */
+  z-index: 3;
+}
+.settings-footer-inner {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+.settings-footer button#save {
+  padding: 8px 14px;
 }
 
 .form-group {
@@ -115,11 +133,10 @@ textarea {
   margin-bottom: 20px;
   gap: 12px;
   flex-wrap: wrap;
-  position: sticky;
-  top: 0;
+  /* header should scroll with the page (not sticky) */
+  position: static;
   padding: 12px 0 8px;
   background: inherit;
-  z-index: 2;
   border-bottom: 1px solid rgba(0, 0, 0, 0.05);
 }
 
