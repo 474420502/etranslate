@@ -264,7 +264,7 @@ export function buildPrompt(text, targetLang, sourceLang) {
 
     const targetName = langDisplay(targetLang);
     const res = `Translator is a professional translator.
-    Identify the input language automatically.Only output the translated text.
+    Identify the input language automatically.Only output the translated text without additional explanation.
     Translate to Target Language Perfectly: ${targetName}
 Source text:
 ${text}`;
