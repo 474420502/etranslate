@@ -167,11 +167,12 @@
     }
 
     // keep last mouse updated (used by anchor resolution)
+    const MOUSE_THROTTLE_MS = 80; // larger throttle reduces CPU while keeping good responsiveness
     document.addEventListener('mousemove', throttle((e) => {
         lastMouse.x = e.pageX;
         lastMouse.y = e.pageY;
         lastMouse.t = performance.now();
-    }, 50), { passive: true });
+    }, MOUSE_THROTTLE_MS), { passive: true });
 
     window.etr_utils = {
         throttle,

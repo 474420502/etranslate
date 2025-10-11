@@ -260,8 +260,31 @@
                     console.log('正在移除正在翻译的 tooltip');
                 }
             } catch (e) { }
-            try { if (existing._resizeObserver) existing._resizeObserver.disconnect(); } catch (e) { }
-            try { if (existing._headerRow && existing._dragHandlers && existing._dragHandlers.onPointerDown) existing._headerRow.removeEventListener('pointerdown', existing._dragHandlers.onPointerDown); } catch (e) { }
+            try {
+                if (existing._resizeObserver) {
+                    try { existing._resizeObserver.disconnect(); } catch (e) { }
+                    existing._resizeObserver = null;
+                }
+            } catch (e) { }
+            try {
+                if (existing._headerRow && existing._dragHandlers) {
+                    try { existing._headerRow.removeEventListener('pointerdown', existing._dragHandlers.onPointerDown); } catch (e) { }
+                    try { document.removeEventListener('pointermove', existing._dragHandlers.onPointerMove); } catch (e) { }
+                    try { document.removeEventListener('pointerup', existing._dragHandlers.onPointerUp); } catch (e) { }
+                    existing._dragHandlers = null;
+                }
+            } catch (e) { }
+            try {
+                // clear any inline handlers and references to help GC
+                if (existing.icon) {
+                    try { existing.icon.onclick = null; existing.icon.onmouseover = null; existing.icon.onmouseout = null; } catch (e) { }
+                    existing.icon = null;
+                }
+                if (existing.panel) {
+                    try { existing.panel._someRef = null; } catch (e) { }
+                    existing.panel = null;
+                }
+            } catch (e) { }
             try { existing.remove(); } catch (e) { }
         }
         if (clearSelection) { try { const s = window.getSelection(); if (s && typeof s.removeAllRanges === 'function') s.removeAllRanges(); } catch (e) { } }

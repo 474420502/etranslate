@@ -118,21 +118,18 @@ storageGet('sync', ['isAutoTranslateEnabled'], (result) => {
 
 // panel size/position persistence moved to ui/tooltip.js
 
-// 自动注入：对常见的 header / navbar 容器打上允许划词的标记，
-// 以便在这些区域内也能触发划词翻译（如果页面没有权限修改源码时使用）。
-// 会在 DOMContentLoaded 触发，优先注入常见选择器；风险较低且可被页面覆盖。
-document.addEventListener('DOMContentLoaded', () => {
+// Lazy injection: only tag header/navbar elements when first needed (on mouseup inside them),
+// to avoid modifying page DOM unnecessarily on load.
+const LAZY_INJECTION_SELECTORS = ['#masthead', '.site-header', '.navbar'];
+function lazyInjectHeaderIfNeeded(target) {
     try {
-        // Narrow injection to only the most likely containers to avoid unexpected side effects
-        const selectors = ['#masthead', '.site-header', '.navbar'];
-        const nodes = document.querySelectorAll(selectors.join(','));
-        nodes.forEach(el => {
-            try {
-                if (el && el.setAttribute) el.setAttribute('data-etr-allow-selection', '1');
-            } catch (e) { /* ignore per-element errors */ }
-        });
-    } catch (e) { /* ignore overall errors */ }
-});
+        if (!target || !target.closest) return;
+        const header = target.closest(LAZY_INJECTION_SELECTORS.join(','));
+        if (header && header.setAttribute && !header.hasAttribute('data-etr-allow-selection')) {
+            try { header.setAttribute('data-etr-allow-selection', '1'); } catch (e) { }
+        }
+    } catch (e) { /* ignore */ }
+}
 
 const storageChangeEvent = extensionAPI && extensionAPI.storage && extensionAPI.storage.onChanged;
 if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') {
@@ -239,6 +236,9 @@ document.addEventListener('mouseup', async function (event) {
     const selectedTextEarly = getSelectedText();
     const isSelectionCollapsedEarly = !window.getSelection() || window.getSelection().isCollapsed;
     const hasValidTextEarly = !isSelectionCollapsedEarly && selectedTextEarly.length >= 2 && /[\w\u4e00-\u9fff]/.test(selectedTextEarly);
+
+    // Lazy inject header attribute if mouseup happened inside header/navbar area
+    try { lazyInjectHeaderIfNeeded(event.target); } catch (e) { }
 
     // 如果鼠标释放发生在交互元素上（链接、按钮、输入框、可编辑区域），通常不要创建 tooltip。
     // 但对于 <a> 链接：如果用户确实做了有效的选区（hasValidTextEarly），我们放行以显示 tooltip，
