@@ -31,7 +31,7 @@
     </div>
 
       <div class="form-row">
-        <div class="form-group">
+        <div class="form-group inline-field">
           <label for="sourceLang">源语言:</label>
           <select id="sourceLang">
             <option value="auto">自动检测</option>
@@ -41,7 +41,7 @@
             <option value="ja">日本語</option>
           </select>
         </div>
-        <div class="form-group">
+        <div class="form-group inline-field">
           <label for="targetLang">目标语言:</label>
           <select id="targetLang">
             <option value="en">English</option>
@@ -59,7 +59,7 @@
         </div>
       </div>
 
-      <!-- collapse button label customization removed: using inline static labels now -->
+ 
 
       <div class="form-group">
         <label for="apiEndpoint">API 端点 (Endpoint):</label>
@@ -97,7 +97,7 @@
           <div class="param-item">
             <label for="num_predict">Max Tokens</label>
             <input id="num_predict" type="text" inputmode="numeric" />
-            <small class="field-hint">根据原文与模型自动调整（含思考输出），最低 512</small>
+            <small class="field-hint">根据原文与模型自动调整（含思考输出），当数值 ≤ 0 时自动，最低 512</small>
           </div>
         </div>
       </div>

@@ -84,11 +84,28 @@
         const selectedText = tooltip.dataset.selectedText || '';
         const thinkPre = (opts && opts.thinkPre) ? opts.thinkPre : null;
         const thinkDetails = (opts && opts.thinkDetails) ? opts.thinkDetails : null;
+        const retryButton = tooltip._retryButton || null;
 
         if (tooltip.isTranslating) return;
         tooltip.isTranslating = true;
 
-        if (!document.body.contains(tooltip)) return;
+        if (retryButton) {
+            try {
+                retryButton.disabled = true;
+                retryButton.setAttribute('aria-busy', 'true');
+            } catch (e) { }
+        }
+
+        if (!document.body.contains(tooltip)) {
+            tooltip.isTranslating = false;
+            if (retryButton) {
+                try {
+                    retryButton.disabled = false;
+                    retryButton.removeAttribute('aria-busy');
+                } catch (e) { }
+            }
+            return;
+        }
 
         statusSpan.textContent = '正在连接...';
         resultBlock.textContent = '';
@@ -225,7 +242,13 @@
                 statusSpan.textContent = '错误';
             }
         } finally {
-            if (document.body.contains(tooltip)) tooltip.isTranslating = false;
+            tooltip.isTranslating = false;
+            if (retryButton) {
+                try {
+                    retryButton.disabled = false;
+                    retryButton.removeAttribute('aria-busy');
+                } catch (e) { }
+            }
         }
     }
 

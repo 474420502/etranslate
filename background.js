@@ -11,7 +11,8 @@ import {
     processStreamChunk,
     handleStreamResponse,
     handleStreamResponseByFormat,
-    computeAdaptiveNumPredict
+    computeAdaptiveNumPredict,
+    MIN_NUM_PREDICT
 } from './fixed.js';
 
 const SIDE_PANEL_PATH = 'panel.html';
@@ -180,7 +181,10 @@ chrome.runtime.onConnect.addListener((port) => {
             if (msg[key] !== undefined && msg[key] !== null && msg[key] !== '') {
                 const numeric = Number(msg[key]);
                 if (Number.isFinite(numeric)) {
-                    if (key === 'top_k' || key === 'num_ctx' || key === 'num_predict') {
+                    if (key === 'num_predict') {
+                        const rounded = Math.round(numeric);
+                        settings[key] = rounded <= 0 ? 0 : Math.max(MIN_NUM_PREDICT, rounded);
+                    } else if (key === 'top_k' || key === 'num_ctx') {
                         settings[key] = Math.max(1, Math.round(numeric));
                     } else {
                         settings[key] = numeric;
@@ -196,14 +200,17 @@ chrome.runtime.onConnect.addListener((port) => {
         settings.promptTemplate = promptTemplate;
         const prompt = buildPrompt(incomingText, requestTarget, requestSource, promptTemplate);
 
-        const baseNumPredict = Number.isFinite(settings.num_predict) ? Math.round(settings.num_predict) : undefined;
-        const dynamicNumPredict = computeAdaptiveNumPredict({
-            originalText: incomingText,
-            baseNumPredict,
-            numCtx: settings.num_ctx,
-            model: settings.model
-        });
-        settings.num_predict = dynamicNumPredict;
+        const rawNumPredict = Number.isFinite(settings.num_predict) ? Math.round(settings.num_predict) : undefined;
+        const shouldAutoNumPredict = rawNumPredict === undefined || rawNumPredict <= 0;
+        const finalNumPredict = shouldAutoNumPredict
+            ? computeAdaptiveNumPredict({
+                originalText: incomingText,
+                baseNumPredict: undefined,
+                numCtx: settings.num_ctx,
+                model: settings.model
+            })
+            : Math.max(MIN_NUM_PREDICT, rawNumPredict);
+        settings.num_predict = finalNumPredict;
 
         // 使用新的解析函数
         const apiUrl = resolveFetchUrl({ ...settings, serviceType });

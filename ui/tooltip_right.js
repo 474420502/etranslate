@@ -28,6 +28,21 @@
             this._infoText.className = 'etr-info-text';
             this._infoText.textContent = '';
 
+            this._retryHandler = null;
+            this._retryBtn = document.createElement('button');
+            this._retryBtn.type = 'button';
+            this._retryBtn.className = 'etr-retry-btn';
+            this._retryBtn.textContent = '重新翻译';
+            this._retryBtn.disabled = true;
+            this._onRetryClick = (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (this._retryHandler) {
+                    try { this._retryHandler(ev); } catch (err) { console.warn('重新翻译触发失败:', err); }
+                }
+            };
+            this._retryBtn.addEventListener('click', this._onRetryClick);
+
             this._resultBlock = document.createElement('div');
             this._resultBlock.className = 'etr-result';
             // content padding matches left pane content so text blocks line up
@@ -35,6 +50,7 @@
 
             this._infoRow.appendChild(this._collapseBtn);
             this._infoRow.appendChild(this._infoText);
+            this._infoRow.appendChild(this._retryBtn);
 
             this._rightPane.appendChild(this._infoRow);
             this._rightPane.appendChild(this._resultBlock);
@@ -101,10 +117,25 @@
             return this._collapseBtn;
         }
 
+        get retryButton() {
+            return this._retryBtn;
+        }
+
+        setRetryHandler(handler) {
+            this._retryHandler = typeof handler === 'function' ? handler : null;
+            if (this._retryBtn) {
+                this._retryBtn.disabled = !this._retryHandler;
+            }
+        }
+
         destroy() {
             this._collapseBtn.removeEventListener('pointerdown', this._onPointerDown);
             this._collapseBtn.removeEventListener('click', this._onClick);
             this._collapseBtn.removeEventListener('keydown', this._onKeydown);
+            if (this._retryBtn && this._onRetryClick) {
+                this._retryBtn.removeEventListener('click', this._onRetryClick);
+            }
+            this._retryHandler = null;
             this._onToggleCollapse = null;
         }
     }

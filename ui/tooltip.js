@@ -118,6 +118,14 @@
             #etranslate-panel .etr-collapse-btn:active { transform: scale(0.94); }
             #etranslate-panel .etr-collapse-btn:focus { outline: 2px solid rgba(76,143,255,0.32); outline-offset: 2px; }
             #etranslate-panel .etr-collapse-btn svg { width:16px; height:16px; transition: transform 180ms cubic-bezier(.2,.9,.2,1); transform-origin: 50% 50%; }
+            #etranslate-panel .etr-retry-btn { margin-left:auto; border-radius:8px; border:1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.08); color: rgba(248,250,255,0.92); font-size:12px; padding:4px 12px; cursor:pointer; transition: background 0.18s ease, color 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease; }
+            #etranslate-panel .etr-retry-btn:hover,
+            #etranslate-panel .etr-retry-btn:focus-visible { background: rgba(255,255,255,0.18); border-color: rgba(255,255,255,0.32); color:#fff; box-shadow: 0 0 0 2px rgba(82,140,255,0.22); }
+            #etranslate-panel .etr-retry-btn:focus { outline: none; }
+            #etranslate-panel .etr-retry-btn:active { transform: scale(0.97); }
+            #etranslate-panel .etr-retry-btn:disabled { opacity:0.55; cursor: not-allowed; background: rgba(255,255,255,0.05); border-color: rgba(255,255,255,0.12); color: rgba(238,240,245,0.65); box-shadow: none; }
+            #etranslate-panel .etr-retry-btn[aria-busy="true"] { position: relative; cursor: progress; padding-right: 28px; }
+            #etranslate-panel .etr-retry-btn[aria-busy="true"]::after { content: ''; position: absolute; top: 50%; right: 8px; width: 12px; height: 12px; border-radius: 50%; border: 2px solid rgba(248,250,255,0.75); border-top-color: transparent; transform: translateY(-50%); animation: etr-spin 0.8s linear infinite; opacity: 0.85; }
             #etranslate-panel .etr-footer { font-size: 12px; }
             #etranslate-panel .etr-info-row { font-size: 12px; color: rgba(220,220,230,0.68); }
             #etranslate-panel .etr-info-text { flex:1 1 auto; min-width:0; color: rgba(220,220,230,0.72); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -128,6 +136,7 @@
             #etranslate-panel .etr-original::-webkit-scrollbar, #etranslate-panel .etr-think::-webkit-scrollbar { width: 8px; }
             #etranslate-panel .etr-original::-webkit-scrollbar-thumb, #etranslate-panel .etr-think::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 8px; }
             #etranslate-panel button[disabled] { opacity: 0.5; cursor: not-allowed; }
+            @keyframes etr-spin { from { transform: translateY(-50%) rotate(0deg); } to { transform: translateY(-50%) rotate(360deg); } }
         `;
         document.head.appendChild(style);
     }
@@ -413,17 +422,47 @@
         panel.thinkPre = thinkScroll;
 
         const translateOpts = { thinkPre: thinkScroll };
-        try {
-            if (translate && typeof translate.startTranslation === 'function') {
-                translate.startTranslation(panel, translateOpts);
-            } else if (window.etr_translate && typeof window.etr_translate.startTranslation === 'function') {
-                window.etr_translate.startTranslation(panel, translateOpts);
+        const triggerTranslation = () => {
+            if (panel._retryButton) {
+                try {
+                    panel._retryButton.disabled = true;
+                    panel._retryButton.setAttribute('aria-busy', 'true');
+                } catch (e) { }
             }
-        } catch (err) {
-            console.warn('启动翻译失败:', err);
-            statusSpan.textContent = '启动翻译失败';
-            statusSpan.style.color = '#ff8080';
+            try {
+                if (translate && typeof translate.startTranslation === 'function') {
+                    translate.startTranslation(panel, translateOpts);
+                } else if (window.etr_translate && typeof window.etr_translate.startTranslation === 'function') {
+                    window.etr_translate.startTranslation(panel, translateOpts);
+                } else {
+                    throw new Error('翻译模块不可用');
+                }
+            } catch (err) {
+                console.warn('启动翻译失败:', err);
+                if (statusSpan) {
+                    statusSpan.textContent = '翻译启动失败';
+                    statusSpan.style.color = '#ff8080';
+                }
+                if (panel._retryButton) {
+                    try {
+                        panel._retryButton.disabled = false;
+                        panel._retryButton.removeAttribute('aria-busy');
+                    } catch (e) { }
+                }
+            }
+        };
+
+        panel._retryButton = rightPaneComponent.retryButton || null;
+        if (typeof rightPaneComponent.setRetryHandler === 'function') {
+            rightPaneComponent.setRetryHandler(() => {
+                if (panel.isTranslating) return;
+                triggerTranslation();
+            });
+        } else if (panel._retryButton) {
+            panel._retryButton.disabled = false;
         }
+
+        triggerTranslation();
 
         panel.ensureVisible = ensureVisible;
 

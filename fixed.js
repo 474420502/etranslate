@@ -88,7 +88,9 @@ export function computeAdaptiveNumPredict({
 } = {}) {
     const tokenCount = estimateTokenCount(originalText);
     const reasoning = isReasoningModel(model);
-    const baseCap = Number.isFinite(baseNumPredict) ? Math.max(MIN_NUM_PREDICT, Math.round(baseNumPredict)) : Infinity;
+    const baseCap = (Number.isFinite(baseNumPredict) && baseNumPredict > 0)
+        ? Math.max(MIN_NUM_PREDICT, Math.round(baseNumPredict))
+        : Infinity;
 
     const translationAllowance = Math.ceil(tokenCount * (reasoning ? 1.25 : 1.1));
     const reasoningAllowance = reasoning
@@ -458,10 +460,22 @@ export async function loadSettings() {
     if (result.num_predict !== undefined) {
         if (serviceType === 'openai') {
             const val = propagateNumeric(result.num_predict, openaiSettings.num_predict);
-            openaiSettings.num_predict = Math.max(MIN_NUM_PREDICT, Math.round(val));
+            if (!Number.isFinite(val)) {
+                // keep existing value as-is
+            } else if (val <= 0) {
+                openaiSettings.num_predict = 0;
+            } else {
+                openaiSettings.num_predict = Math.max(MIN_NUM_PREDICT, Math.round(val));
+            }
         } else {
             const val = propagateNumeric(result.num_predict, ollamaSettings.num_predict);
-            ollamaSettings.num_predict = Math.max(MIN_NUM_PREDICT, Math.round(val));
+            if (!Number.isFinite(val)) {
+                // keep existing value as-is
+            } else if (val <= 0) {
+                ollamaSettings.num_predict = 0;
+            } else {
+                ollamaSettings.num_predict = Math.max(MIN_NUM_PREDICT, Math.round(val));
+            }
         }
     }
 

@@ -391,7 +391,7 @@ document.addEventListener('DOMContentLoaded', () => {
         top_k: { min: 1, integer: true },
         top_p: { min: 0, max: 1, integer: false },
         num_ctx: { min: 1, integer: true },
-        num_predict: { min: 512, integer: true }
+        num_predict: { min: 512, integer: true, allowAuto: true }
     };
 
     const normalizeNumber = (value, fallback, rules = {}) => {
@@ -400,6 +400,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!Number.isFinite(num)) return fallback;
         if (rules.integer) {
             num = Math.round(num);
+        }
+        if (rules.allowAuto && num <= 0) {
+            return 0;
         }
         if (typeof rules.min === 'number' && num < rules.min) {
             num = rules.min;
