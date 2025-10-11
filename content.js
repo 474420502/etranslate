@@ -150,8 +150,8 @@ if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') 
     storageChangeEvent.addListener((changes, area) => {
         if (!changes) return;
         try {
-            // handle auto-translate toggle
-            if (changes.isAutoTranslateEnabled) {
+            // handle auto-translate toggle (check property presence to allow false)
+            if (Object.prototype.hasOwnProperty.call(changes, 'isAutoTranslateEnabled')) {
                 const newVal = !!changes.isAutoTranslateEnabled.newValue;
                 try { isAutoTranslateEnabled = newVal; } catch (e) { }
                 if (newVal && currentIcon && !currentPanel) {
@@ -164,7 +164,7 @@ if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') 
                     } catch (e) { console.warn('响应 isAutoTranslateEnabled 变化时出错:', e); }
                 }
             }
-            if (changes.enableSelectionTooltip) {
+            if (Object.prototype.hasOwnProperty.call(changes, 'enableSelectionTooltip')) {
                 try { enableSelectionTooltip = !!changes.enableSelectionTooltip.newValue; } catch (e) { }
             }
         } catch (e) { /* ignore */ }

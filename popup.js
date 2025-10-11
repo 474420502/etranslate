@@ -578,6 +578,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'targetLang',
         'ollamaSettings',
         'openaiSettings',
+        'isAutoTranslateEnabled',
+        'enableSelectionTooltip',
         'model',
         'apiEndpoint',
         'apiKey',

@@ -25,6 +25,8 @@
         'targetLang',
         'ollamaSettings',
         'openaiSettings',
+        'isAutoTranslateEnabled',
+        'enableSelectionTooltip',
         'model',
         'apiEndpoint',
         'apiKey',
@@ -100,6 +102,8 @@
 
         const sourceLang = raw.sourceLang || DEFAULT_SOURCE_LANG;
         const targetLang = raw.targetLang || DEFAULT_TARGET_LANG;
+        const isAutoTranslateEnabled = !!raw.isAutoTranslateEnabled;
+        const enableSelectionTooltip = (typeof raw.enableSelectionTooltip === 'undefined') ? true : !!raw.enableSelectionTooltip;
 
         return {
             serviceType,
@@ -108,6 +112,7 @@
             active: serviceType === 'openai' ? openai : ollama,
             ollama,
             openai
+            , isAutoTranslateEnabled, enableSelectionTooltip
         };
     };
 
