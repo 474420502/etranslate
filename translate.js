@@ -1,0 +1,199 @@
+// translate.js - 提供翻译流式接口并导出 startTranslation/translateText
+(function () {
+    // bind storage and utils (they should be injected earlier)
+    const storage = window.etr_storage || {};
+    const utils = window.etr_utils || {};
+
+    // safe references with fallbacks
+    const fetchActiveSettingsCached = storage.fetchActiveSettingsCached || function (cb) { if (cb) cb({}); };
+
+    async function translateText(text, onPartial) {
+        return new Promise((resolve, reject) => {
+            fetchActiveSettingsCached((settings) => {
+                let port = null;
+                let settled = false;
+                const createPort = () => {
+                    try {
+                        if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.connect === 'function') {
+                            return chrome.runtime.connect({ name: 'translate' });
+                        }
+                    } catch (e) { }
+                    return null;
+                };
+                port = createPort();
+
+                const finalize = (handler) => {
+                    if (settled) return;
+                    settled = true;
+                    try { if (port && typeof port.disconnect === 'function') port.disconnect(); } catch (err) { console.warn('断开翻译端口时出错:', err); }
+                    handler();
+                };
+
+                if (port && port.onMessage && typeof port.onMessage.addListener === 'function') {
+                    port.onMessage.addListener((msg) => {
+                        if (!msg) return;
+                        if (msg.error) {
+                            finalize(() => reject(new Error(msg.error)));
+                            return;
+                        }
+                        if (msg.partial || msg.cumulative) {
+                            const cumulative = msg.cumulative || msg.partial || '';
+                            try { onPartial(cumulative, msg.partial || '', msg.think || null); } catch (callbackErr) { console.warn('处理翻译增量时出错:', callbackErr); }
+                        }
+                        if (msg.done) {
+                            finalize(() => resolve({ final: msg.final || '', think: msg.think || '' }));
+                        }
+                    });
+                } else {
+                    finalize(() => reject(new Error('chrome.runtime unavailable')));
+                    return;
+                }
+
+                port.onDisconnect.addListener(() => {
+                    if (settled) return;
+                    settled = true;
+                    const message = chrome.runtime.lastError ? chrome.runtime.lastError.message : '翻译连接已关闭';
+                    reject(new Error(message));
+                });
+
+                const payload = { text };
+                const active = (settings && settings.active) ? settings.active : {};
+                if (active.model) payload.model = active.model;
+                if (active.apiEndpoint) payload.apiEndpoint = active.apiEndpoint;
+                if (settings && settings.targetLang) payload.targetLang = settings.targetLang;
+                if (settings && settings.sourceLang) payload.sourceLang = settings.sourceLang;
+                if (settings && settings.serviceType) payload.serviceType = settings.serviceType;
+                if (active.apiKey) payload.apiKey = active.apiKey;
+                if (active.requestTemplate) payload.requestTemplate = active.requestTemplate;
+                if (active.extraHeaders) payload.extraHeaders = active.extraHeaders;
+
+                try {
+                    port.postMessage(payload);
+                } catch (err) {
+                    finalize(() => reject(err instanceof Error ? err : new Error(String(err))));
+                }
+            });
+        });
+    }
+
+    // startTranslation orchestration kept here so UI can call it
+    async function startTranslation(tooltip, opts = {}) {
+        const statusSpan = tooltip.statusSpan;
+        const resultBlock = tooltip.resultBlock;
+        const selectedText = tooltip.dataset.selectedText || '';
+        const thinkPre = (opts && opts.thinkPre) ? opts.thinkPre : null;
+        const thinkDetails = (opts && opts.thinkDetails) ? opts.thinkDetails : null;
+
+        if (tooltip.isTranslating) return;
+        tooltip.isTranslating = true;
+
+        if (!document.body.contains(tooltip)) return;
+
+        statusSpan.textContent = '正在连接...';
+        resultBlock.textContent = '';
+
+        let startTime = null;
+        let totalChars = 0;
+        const charsToTokens = (chars) => Math.max(1, Math.round(chars / 4));
+
+        try {
+            if (typeof tooltip._translateRetries !== 'number') tooltip._translateRetries = 0;
+
+            // update infoRow from settings if present
+            try {
+                fetchActiveSettingsCached((settings) => {
+                    try {
+                        const modelName = (settings.active && settings.active.model) ? settings.active.model : '';
+                        const target = settings.targetLang || '';
+                        if (tooltip._infoRow) {
+                            tooltip._infoRow.textContent = (modelName ? ('模型: ' + modelName) : '') + (modelName && target ? ' · ' : '') + (target ? ('翻译为: ' + target) : '');
+                        }
+                    } catch (e) { }
+                });
+            } catch (e) { }
+
+            const res = await translateText(selectedText, (cumulative, partial, think) => {
+                if (!document.body.contains(tooltip)) return;
+                resultBlock.textContent = cumulative || '';
+                try {
+                    const now = Date.now();
+                    if (startTime === null) { startTime = now; totalChars = (cumulative || '').length; }
+                    else totalChars = (cumulative || '').length;
+                    const elapsed = Math.max(0.001, (now - startTime) / 1000);
+                    const charsPerSec = Math.round(totalChars / elapsed);
+                    const estTokensPerSec = Math.round(charsToTokens(totalChars) / Math.max(0.001, elapsed));
+                    statusSpan.textContent = `接收中 · ${charsPerSec} 字/秒 · 约 ${estTokensPerSec} t/s`;
+                    statusSpan.style.color = '#bbb';
+                } catch (e) { }
+                try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
+                if (statusSpan.textContent === '正在连接...') statusSpan.textContent = '接收数据中...';
+                if (typeof think === 'string' && thinkPre) {
+                    try {
+                        thinkPre.textContent = think || '';
+                        try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                        try { if (thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
+                        try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                        if (think && think.trim().length > 0 && thinkDetails && !thinkDetails.hasAttribute('open')) {
+                            try { thinkDetails.setAttribute('open', ''); } catch (e) { }
+                        }
+                    } catch (e) { }
+                }
+            });
+
+            if (!document.body.contains(tooltip)) return;
+
+            const final = (res && typeof res === 'object') ? (res.final || '') : (res || '');
+            const think = (res && typeof res === 'object') ? (res.think || '') : '';
+            try { tooltip.dataset.think = think; } catch (e) { }
+            try {
+                if (thinkPre) {
+                    thinkPre.textContent = think || '';
+                    try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                    try { if (thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
+                    try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                }
+            } catch (e) { }
+
+            try { tooltip._translateRetries = 0; } catch (e) { }
+
+            resultBlock.textContent = final || resultBlock.textContent || '无翻译内容';
+            try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
+            try {
+                const now = Date.now();
+                const elapsed = Math.max(0.001, ((now - (startTime || now)) / 1000));
+                const chars = totalChars || (final ? final.length : 0);
+                const charsPerSec = Math.round(chars / elapsed);
+                const estTokens = charsToTokens(chars);
+                const estTokensPerSec = Math.round(estTokens / elapsed);
+                statusSpan.textContent = `完成 · ${charsPerSec} 字/秒 · 平均 ${estTokensPerSec} t/s (${estTokens} t)`;
+                statusSpan.style.color = '#188038';
+            } catch (e) {
+                statusSpan.textContent = '翻译完成';
+                statusSpan.style.color = '#188038';
+            }
+
+        } catch (error) {
+            if (!document.body.contains(tooltip)) return;
+            console.error('翻译过程错误:', error);
+            const msg = (error && error.message) ? error.message : String(error || '');
+            const isTransient = /Extension context invalidated/i.test(msg) || /翻译连接已关闭/i.test(msg);
+            if (isTransient && tooltip._translateRetries < 2) {
+                tooltip._translateRetries = (tooltip._translateRetries || 0) + 1;
+                statusSpan.textContent = '临时错误，正在重试... (' + tooltip._translateRetries + ')';
+                setTimeout(() => {
+                    try { startTranslation(tooltip, opts); } catch (e) { console.warn('重试启动失败:', e); }
+                }, 600 * tooltip._translateRetries);
+            } else {
+                resultBlock.textContent = '翻译失败: ' + msg;
+                statusSpan.textContent = '错误';
+            }
+        } finally {
+            if (document.body.contains(tooltip)) tooltip.isTranslating = false;
+        }
+    }
+
+    // expose
+    window.etr_translate = window.etr_translate || {};
+    window.etr_translate.translateText = translateText;
+    window.etr_translate.startTranslation = startTranslation;
+})();

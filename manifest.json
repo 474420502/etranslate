@@ -24,6 +24,10 @@
                 "<all_urls>"
             ],
             "js": [
+                "utils.js",
+                "storage.js",
+                "translate.js",
+                "ui/tooltip.js",
                 "content.js"
             ]
         }
