@@ -68,6 +68,12 @@
                 });
 
                 const payload = { text };
+                // pass through chat-mode if requested
+                if (options && options.mode === 'chat') {
+                    payload.mode = 'chat';
+                    // allow caller to provide messages array (OpenAI chat format)
+                    if (Array.isArray(options.messages)) payload.messages = options.messages;
+                }
                 const active = (settings && settings.active) ? settings.active : {};
                 if (active.model) payload.model = active.model;
                 if (active.apiEndpoint) payload.apiEndpoint = active.apiEndpoint;
@@ -203,6 +209,27 @@
                 { value: thinkRafScheduled }
             );
 
+            // detect chat mode from tooltip dataset or opts
+            const tooltipMode = (tooltip && tooltip.dataset && tooltip.dataset.mode) ? tooltip.dataset.mode : null;
+            const translateOptions = { debugMode: debugEnabled };
+            if (opts && opts.mode) translateOptions.mode = opts.mode;
+            if (tooltipMode === 'chat') {
+                translateOptions.mode = 'chat';
+                // try to read messages from panel dataset if present
+                try {
+                    const raw = tooltip.dataset && tooltip.dataset.messages ? tooltip.dataset.messages : null;
+                    if (raw) {
+                        const parsed = JSON.parse(raw);
+                        if (Array.isArray(parsed)) translateOptions.messages = parsed;
+                    } else if (opts && opts.messages) {
+                        translateOptions.messages = opts.messages;
+                    }
+                } catch (e) {
+                    // ignore parse errors; fallback to opts
+                    if (opts && opts.messages) translateOptions.messages = opts.messages;
+                }
+            }
+
             const res = await translateText(selectedText, (cumulative, partial, think) => {
                 if (!document.body.contains(tooltip)) return;
 
@@ -260,7 +287,7 @@
                 if (debugPane && typeof debugPane.updateDebug === 'function') {
                     try { debugPane.updateDebug(debugInfo); } catch (e) { console.warn('更新调试信息失败:', e); }
                 }
-            }, { debugMode: debugEnabled });
+            }, translateOptions);
 
             if (!document.body.contains(tooltip)) return;
 

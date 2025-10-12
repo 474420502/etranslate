@@ -204,7 +204,12 @@ chrome.runtime.onConnect.addListener((port) => {
         const overrideTemplate = (typeof msg.promptTemplate === 'string') ? msg.promptTemplate : undefined;
         const promptTemplate = overrideTemplate !== undefined ? overrideTemplate : (settings.promptTemplate || undefined);
         settings.promptTemplate = promptTemplate;
-        const prompt = buildPrompt(incomingText, requestTarget, requestSource, promptTemplate);
+        // detect chat mode: if msg.mode === 'chat', we will bypass prompt templating and send raw chat messages
+        const isChatMode = msg.mode === 'chat';
+        let prompt = '';
+        if (!isChatMode) {
+            prompt = buildPrompt(incomingText, requestTarget, requestSource, promptTemplate);
+        }
 
         const rawNumPredict = Number.isFinite(settings.num_predict) ? Math.round(settings.num_predict) : undefined;
         const shouldAutoNumPredict = rawNumPredict === undefined || rawNumPredict <= 0;
@@ -240,8 +245,8 @@ chrome.runtime.onConnect.addListener((port) => {
 
             // fetchUrl is now apiUrl
 
-            // build request body using requestTemplate if provided
-            const template = (msg.requestTemplate || settings.requestTemplate || '').trim();
+            // build request body using requestTemplate if provided (unless chat mode)
+            const template = (!isChatMode) ? (msg.requestTemplate || settings.requestTemplate || '').trim() : '';
             const enableThinkingFlag = !!(msg.enable_thinking || msg.think || settings.enable_thinking || settings.think);
             settings.enable_thinking = enableThinkingFlag;
             const debugMode = (msg.debugMode !== undefined) ? !!msg.debugMode : !!settings.debugMode;
@@ -372,7 +377,42 @@ chrome.runtime.onConnect.addListener((port) => {
             const numPredict = Number.isFinite(settings.num_predict) ? Math.max(1, Math.round(settings.num_predict)) : undefined;
 
             let body = null;
-            if (template) {
+            if (isChatMode) {
+                // Chat mode: prefer msg.messages (OpenAI chat format). If not provided, wrap incomingText as a single user message.
+                const messages = Array.isArray(msg.messages) ? msg.messages : [{ role: 'user', content: incomingText }];
+                if (isOpenAI) {
+                    const openaiBody = { model: settings.model, messages, stream: true };
+                    if (temperature !== undefined) openaiBody.temperature = temperature;
+                    if (topP !== undefined) openaiBody.top_p = topP;
+                    if (presencePenalty !== undefined) openaiBody.presence_penalty = presencePenalty;
+                    if (minP !== undefined) openaiBody.min_p = minP;
+                    if (numPredict !== undefined) openaiBody.max_tokens = numPredict;
+                    body = JSON.stringify(openaiBody);
+                    if (settings.apiKey) {
+                        if (/^(?:bearer|basic)\s+/i.test(settings.apiKey)) {
+                            headers['Authorization'] = settings.apiKey;
+                        } else {
+                            headers['Authorization'] = `Bearer ${settings.apiKey}`;
+                        }
+                    }
+                } else {
+                    // For Ollama, send the user's content directly as prompt; some Ollama setups accept messages, but to be safe we use the first user's content
+                    const userContent = (Array.isArray(messages) && messages[0] && messages[0].content) ? messages[0].content : incomingText;
+                    const ollamaPayload = { model: settings.model, prompt: userContent, stream: true };
+                    const options = {};
+                    if (temperature !== undefined) options.temperature = temperature;
+                    if (topP !== undefined) options.top_p = topP;
+                    if (minP !== undefined) options.min_p = minP;
+                    if (presencePenalty !== undefined) options.presence_penalty = presencePenalty;
+                    if (topK !== undefined) options.top_k = topK;
+                    if (numCtx !== undefined) options.num_ctx = numCtx;
+                    if (numPredict !== undefined) options.num_predict = numPredict;
+                    if (Object.keys(options).length) {
+                        ollamaPayload.options = options;
+                    }
+                    body = JSON.stringify(ollamaPayload);
+                }
+            } else if (template) {
                 // replace placeholders {{model}} {{prompt}} {{stream}} {{messages}}
                 body = template.replace(/\{\{\s*model\s*\}\}/g, jsonSafe(settings.model))
                     .replace(/\{\{\s*prompt\s*\}\}/g, jsonSafe(prompt))

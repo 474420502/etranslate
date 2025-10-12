@@ -5,12 +5,18 @@
             selectedText = '',
             onTabChange,
             onStatus,
-            onThinkContentChange
+            onThinkContentChange,
+            onMessagesChange,
+            onModeChange,
+            onChatSend
         } = {}) {
             this._callbacks = {
                 onTabChange: typeof onTabChange === 'function' ? onTabChange : null,
                 onStatus: typeof onStatus === 'function' ? onStatus : null,
-                onThinkContentChange: typeof onThinkContentChange === 'function' ? onThinkContentChange : null
+                onThinkContentChange: typeof onThinkContentChange === 'function' ? onThinkContentChange : null,
+                onMessagesChange: typeof onMessagesChange === 'function' ? onMessagesChange : null,
+                onModeChange: typeof onModeChange === 'function' ? onModeChange : null,
+                onChatSend: typeof onChatSend === 'function' ? onChatSend : null
             };
 
             this._collapsed = false;
@@ -21,6 +27,7 @@
             // keep an explicit original min-width so we can restore it after collapsing
             this._root.style.cssText = 'display:flex; flex-direction:column; min-width:220px; width:40%; max-width:60%; background:rgba(0,0,0,0.08); border-right:1px solid rgba(255,255,255,0.04);';
             this._originalMinWidth = '220px';
+            this._selectedText = selectedText || '';
 
             // Tab bar: use same horizontal padding as right pane so edges align; add bottom divider
             // Use negative horizontal margins to let the underline span to the panel edges while keeping tab content padded
@@ -30,10 +37,12 @@
             this._tabs = {
                 original: this._createTabButton('原文', 'original'),
                 think: this._createTabButton('Think', 'think'),
+                chat: this._createTabButton('Chat', 'chat'),
                 debug: this._createTabButton('Debug', 'debug')
             };
             this._tabBar.appendChild(this._tabs.original);
             this._tabBar.appendChild(this._tabs.think);
+            this._tabBar.appendChild(this._tabs.chat);
             this._tabBar.appendChild(this._tabs.debug);
             this._tabs.debug.style.display = 'none';
 
@@ -47,6 +56,39 @@
             this._originalScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; padding:4px 0 0; font-size:15px; line-height:1.68; color:#e6e9f0; white-space:pre-wrap; word-break:break-word;';
             this._originalScroll.textContent = selectedText || '';
             this._originalView.appendChild(this._originalScroll);
+
+            // Chat view will be a separate tab - build the chat view container now
+            this._chatView = document.createElement('div');
+            this._chatView.className = 'etr-chat';
+            this._chatView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:8px; gap:10px;';
+            const chatHeader = document.createElement('div');
+            chatHeader.textContent = 'Chat';
+            chatHeader.style.cssText = 'font-size:13px; color:rgba(220,220,230,0.9);';
+
+            const chatForm = document.createElement('div');
+            chatForm.style.cssText = 'display:flex; flex-direction:column; flex:1 1 auto; min-height:0; gap:8px;';
+
+            const userGroup = document.createElement('label');
+            userGroup.style.cssText = 'display:flex; flex-direction:column; gap:4px; font-size:12px; color:rgba(220,220,230,0.85); flex:1 1 auto; min-height:0;';
+            userGroup.textContent = '输入要发送的内容（留空则使用选中文本）';
+            this._chatUserInput = document.createElement('textarea');
+            this._chatUserInput.placeholder = '直接输入文本即可，无需 JSON。';
+            this._chatUserInput.style.cssText = 'flex:1 1 auto; width:100%; min-height:0; resize:none; font-size:13px; padding:10px; background:rgba(0,0,0,0.06); color:#e6e9f0; border:1px solid rgba(255,255,255,0.06); border-radius:10px;';
+            userGroup.appendChild(this._chatUserInput);
+
+            chatForm.appendChild(userGroup);
+
+            const chatBtnRow = document.createElement('div');
+            chatBtnRow.style.cssText = 'display:flex; width:100%;';
+            this._chatSendBtn = document.createElement('button');
+            this._chatSendBtn.type = 'button';
+            this._chatSendBtn.textContent = '发送';
+            this._chatSendBtn.style.cssText = 'flex:1 1 auto; padding:10px; border-radius:10px; background:rgba(76,143,255,0.95); color:#fff; border:none; cursor:pointer;';
+            chatBtnRow.appendChild(this._chatSendBtn);
+
+            this._chatView.appendChild(chatHeader);
+            this._chatView.appendChild(chatForm);
+            this._chatView.appendChild(chatBtnRow);
 
             this._thinkView = document.createElement('div');
             this._thinkView.className = 'etr-think';
@@ -70,6 +112,7 @@
 
             this._tabViews.appendChild(this._originalView);
             this._tabViews.appendChild(this._thinkView);
+            this._tabViews.appendChild(this._chatView);
 
             this._debugView = document.createElement('div');
             this._debugView.className = 'etr-debug';
@@ -105,6 +148,7 @@
             this._bindEvents();
             this._activeTab = 'original';
             this._debugEnabled = false;
+            this._mode = 'translate'; // 'translate' or 'chat'
             this.setActiveTab('original');
             this._updateThinkButtons();
 
@@ -112,6 +156,18 @@
             this._thinkScroll._updateCopyBtn = () => this._updateThinkButtons();
             this._thinkScroll._copyBtn = this._thinkCopyBtn;
             this._thinkScroll._downloadBtn = this._thinkDownloadBtn;
+        }
+
+        _showChatEditor() {
+            try {
+                if (this._chatView) this._chatView.style.display = '';
+            } catch (e) { }
+        }
+
+        _hideChatEditor() {
+            try {
+                if (this._chatView) this._chatView.style.display = 'none';
+            } catch (e) { }
         }
 
         _createTabButton(label, key) {
@@ -140,9 +196,34 @@
             };
             this._tabs.original.addEventListener('click', this._onTabClick);
             this._tabs.think.addEventListener('click', this._onTabClick);
+            this._tabs.chat.addEventListener('click', this._onTabClick);
             if (this._tabs.debug) {
                 this._tabs.debug.addEventListener('click', this._onTabClick);
             }
+
+            // Chat send handling
+            this._onChatSend = () => {
+                const rawValue = this._chatUserInput && typeof this._chatUserInput.value === 'string'
+                    ? this._chatUserInput.value
+                    : '';
+                if (!rawValue || rawValue.trim().length === 0) {
+                    this._reportStatus({ text: '请输入要发送的内容', color: '#ff8080', timeout: 1600 });
+                    return;
+                }
+                const messages = [{ role: 'user', content: rawValue }];
+                this._selectedText = rawValue;
+                this.setOriginalText(rawValue);
+                if (this._callbacks.onModeChange) {
+                    try { this._callbacks.onModeChange('chat'); } catch (e) { /* ignore */ }
+                }
+                if (this._callbacks.onMessagesChange) {
+                    try { this._callbacks.onMessagesChange(messages); } catch (e) { /* ignore */ }
+                }
+                if (this._callbacks.onChatSend) {
+                    try { this._callbacks.onChatSend(messages); } catch (e) { /* ignore */ }
+                }
+            };
+            this._chatSendBtn.addEventListener('click', this._onChatSend);
 
             this._onCopyClick = async () => {
                 if (!this._thinkScroll.textContent) return;
@@ -186,6 +267,12 @@
             this._thinkDownloadBtn.addEventListener('click', this._onDownloadClick);
         }
 
+        setOriginalText(text = '') {
+            if (this._originalScroll) {
+                this._originalScroll.textContent = text;
+            }
+        }
+
         _reportStatus(info) {
             if (this._callbacks.onStatus) {
                 this._callbacks.onStatus(info);
@@ -202,10 +289,9 @@
         }
 
         setActiveTab(tabKey) {
-            let target = tabKey === 'think' ? 'think' : 'original';
-            if (tabKey === 'debug' && this._debugEnabled) {
-                target = 'debug';
-            } else if (tabKey === 'debug' && !this._debugEnabled) {
+            const allowed = ['original', 'think', 'chat', 'debug'];
+            let target = allowed.includes(tabKey) ? tabKey : 'original';
+            if (target === 'debug' && !this._debugEnabled) {
                 target = 'original';
             }
             this._activeTab = target;
@@ -217,6 +303,8 @@
                     this._originalView.style.display = isActive ? 'flex' : 'none';
                 } else if (key === 'think') {
                     this._thinkView.style.display = isActive ? 'flex' : 'none';
+                } else if (key === 'chat') {
+                    if (this._chatView) this._chatView.style.display = isActive ? 'flex' : 'none';
                 } else if (key === 'debug') {
                     this._debugView.style.display = (isActive && this._debugEnabled) ? 'flex' : 'none';
                 }
