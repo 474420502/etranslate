@@ -214,9 +214,6 @@
         const leftPaneComponent = new LeftPaneCls({
             selectedText,
             onStatus: emitStatus,
-            onModeChange: (mode) => {
-                try { panel.dataset.mode = (mode === 'chat') ? 'chat' : ''; } catch (e) { }
-            },
             onChatSend: (messages) => {
                 // messages may be null -> use selectedText as single user message
                 const msgs = Array.isArray(messages) ? messages : (messages == null ? [{ role: 'user', content: selectedText || '' }] : null);
@@ -232,6 +229,8 @@
                             try { leftPaneComponent.setOriginalText(firstUser ? firstUser.content : ''); } catch (e) { }
                         }
                     }
+                    // set dataset mode for translate.js to recognize chat
+                    try { panel.dataset.mode = 'chat'; } catch (e) { }
                     // reuse the same retry flow so debug/request/response are handled identically
                     if (typeof triggerTranslation === 'function') triggerTranslation();
                 } catch (e) { console.warn('触发 Chat 发送失败:', e); }

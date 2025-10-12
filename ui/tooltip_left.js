@@ -6,16 +6,12 @@
             onTabChange,
             onStatus,
             onThinkContentChange,
-            onMessagesChange,
-            onModeChange,
             onChatSend
         } = {}) {
             this._callbacks = {
                 onTabChange: typeof onTabChange === 'function' ? onTabChange : null,
                 onStatus: typeof onStatus === 'function' ? onStatus : null,
                 onThinkContentChange: typeof onThinkContentChange === 'function' ? onThinkContentChange : null,
-                onMessagesChange: typeof onMessagesChange === 'function' ? onMessagesChange : null,
-                onModeChange: typeof onModeChange === 'function' ? onModeChange : null,
                 onChatSend: typeof onChatSend === 'function' ? onChatSend : null
             };
 
@@ -70,7 +66,7 @@
 
             const userGroup = document.createElement('label');
             userGroup.style.cssText = 'display:flex; flex-direction:column; gap:4px; font-size:12px; color:rgba(220,220,230,0.85); flex:1 1 auto; min-height:0;';
-            userGroup.textContent = '输入要发送的内容（留空则使用选中文本）';
+            userGroup.textContent = '输入要发送的内容';
             this._chatUserInput = document.createElement('textarea');
             this._chatUserInput.placeholder = '直接输入文本即可，无需 JSON。';
             this._chatUserInput.style.cssText = 'flex:1 1 auto; width:100%; min-height:0; resize:none; font-size:13px; padding:10px; background:rgba(0,0,0,0.06); color:#e6e9f0; border:1px solid rgba(255,255,255,0.06); border-radius:10px;';
@@ -148,7 +144,6 @@
             this._bindEvents();
             this._activeTab = 'original';
             this._debugEnabled = false;
-            this._mode = 'translate'; // 'translate' or 'chat'
             this.setActiveTab('original');
             this._updateThinkButtons();
 
@@ -158,17 +153,7 @@
             this._thinkScroll._downloadBtn = this._thinkDownloadBtn;
         }
 
-        _showChatEditor() {
-            try {
-                if (this._chatView) this._chatView.style.display = '';
-            } catch (e) { }
-        }
-
-        _hideChatEditor() {
-            try {
-                if (this._chatView) this._chatView.style.display = 'none';
-            } catch (e) { }
-        }
+        // (no-op helpers removed)
 
         _createTabButton(label, key) {
             const btn = document.createElement('button');
@@ -213,17 +198,21 @@
                 const messages = [{ role: 'user', content: rawValue }];
                 this._selectedText = rawValue;
                 this.setOriginalText(rawValue);
-                if (this._callbacks.onModeChange) {
-                    try { this._callbacks.onModeChange('chat'); } catch (e) { /* ignore */ }
-                }
-                if (this._callbacks.onMessagesChange) {
-                    try { this._callbacks.onMessagesChange(messages); } catch (e) { /* ignore */ }
-                }
                 if (this._callbacks.onChatSend) {
                     try { this._callbacks.onChatSend(messages); } catch (e) { /* ignore */ }
                 }
             };
             this._chatSendBtn.addEventListener('click', this._onChatSend);
+            // Allow Ctrl/Cmd+Enter to send
+            try {
+                this._chatUserInput.addEventListener('keydown', (ev) => {
+                    const isSubmit = (ev.key === 'Enter') && (ev.ctrlKey || ev.metaKey);
+                    if (isSubmit) {
+                        ev.preventDefault();
+                        this._onChatSend();
+                    }
+                });
+            } catch (e) { }
 
             this._onCopyClick = async () => {
                 if (!this._thinkScroll.textContent) return;
