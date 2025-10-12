@@ -606,6 +606,22 @@ export function createStreamState() {
     };
 }
 
+function flushStreamBuffer(state, port, isDisconnected) {
+    if (!state || !state.streamBuffer) return;
+    if (state.isThink) {
+        state.thinkBuffer += state.streamBuffer;
+        state.streamBuffer = '';
+        try {
+            safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+        } catch (e) {
+            // ignore send errors during flush
+        }
+    } else {
+        state.visibleCumulative += state.streamBuffer;
+        state.streamBuffer = '';
+    }
+}
+
 export function processStreamChunk(port, state, chunk, isDisconnected) {
     // Input validation
     if (typeof chunk !== 'string' || !chunk) {
@@ -738,7 +754,7 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
             }
 
             if (startIdx === -1) {
-                const keep = Math.min(state.streamBuffer.length, maxTagLen - 1);
+                const keep = Math.min(state.streamBuffer.length, (hasPartialThink || hasPartialThough) ? (maxTagLen - 1) : 0);
                 const take = state.streamBuffer.length - keep;
                 if (take > 0) {
                     const visible = state.streamBuffer.slice(0, take);
@@ -839,10 +855,7 @@ export async function handleStreamResponse(response, port, isDisconnected) {
         const finished = flushLine(buffer);
         if (finished) return finished;
     }
-    if (state.streamBuffer) {
-        state.visibleCumulative += state.streamBuffer;
-        state.streamBuffer = '';
-    }
+    flushStreamBuffer(state, port, isDisconnected);
     safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
     return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
 }
@@ -868,10 +881,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
             if (isOpenAI && line.startsWith('data:')) {
                 const payloadText = line.replace(/^data:\s*/, '');
                 if (payloadText === '[DONE]') {
-                    if (state.streamBuffer) {
-                        state.visibleCumulative += state.streamBuffer;
-                        state.streamBuffer = '';
-                    }
+                    flushStreamBuffer(state, port, isDisconnected);
                     safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
                     return;
                 }
@@ -899,10 +909,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                         if (!ok) return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
                     }
                     if (payload.done) {
-                        if (state.streamBuffer) {
-                            state.visibleCumulative += state.streamBuffer;
-                            state.streamBuffer = '';
-                        }
+                        flushStreamBuffer(state, port, isDisconnected);
                         safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
                         return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
                     }
@@ -916,10 +923,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
     if (buffer.trim()) {
         const text = buffer.trim();
         if (isOpenAI && text === '[DONE]') {
-            if (state.streamBuffer) {
-                state.visibleCumulative += state.streamBuffer;
-                state.streamBuffer = '';
-            }
+            flushStreamBuffer(state, port, isDisconnected);
             safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
             return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
         }
@@ -948,8 +952,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                     state.visibleCumulative += finalContent;
                 }
                 if (state.streamBuffer) {
-                    state.visibleCumulative += state.streamBuffer;
-                    state.streamBuffer = '';
+                    flushStreamBuffer(state, port, isDisconnected);
                 }
                 const thinkText = typeof payload.think === 'string' ? payload.think : state.thinkBuffer || '';
                 safePostMessage(port, { done: true, final: state.visibleCumulative, think: thinkText }, isDisconnected);
@@ -960,10 +963,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                 processStreamChunk(port, state, payload.response, isDisconnected);
             }
             if (payload.done) {
-                if (state.streamBuffer) {
-                    state.visibleCumulative += state.streamBuffer;
-                    state.streamBuffer = '';
-                }
+                flushStreamBuffer(state, port, isDisconnected);
                 safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
                 return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
             }
@@ -972,10 +972,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
         }
     }
 
-    if (state.streamBuffer) {
-        state.visibleCumulative += state.streamBuffer;
-        state.streamBuffer = '';
-    }
+    flushStreamBuffer(state, port, isDisconnected);
 
     safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
     return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
