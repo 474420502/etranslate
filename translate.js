@@ -9,9 +9,48 @@
 
     const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
+    // 翻译缓存：key 为 text + sourceLang + targetLang + model，value 为 { result, timestamp }
+    const translationCache = new Map();
+    const CACHE_MAX_SIZE = 50; // 最大缓存条目数
+    const CACHE_TTL = 10 * 60 * 1000; // 缓存有效期 10 分钟
+
+    // 清理过期缓存
+    const cleanExpiredCache = () => {
+        const now = Date.now();
+        for (const [key, value] of translationCache.entries()) {
+            if (now - value.timestamp > CACHE_TTL) {
+                translationCache.delete(key);
+            }
+        }
+    };
+
+    // 生成缓存键
+    const getCacheKey = (text, settings) => {
+        const sourceLang = settings.sourceLang || 'auto';
+        const targetLang = settings.targetLang || 'en';
+        const model = settings.model || '';
+        return `${text}|${sourceLang}|${targetLang}|${model}`;
+    };
+
     async function translateText(text, onPartial, onDebug, options = {}) {
         return new Promise((resolve, reject) => {
             fetchActiveSettingsCached((settings) => {
+                const cacheKey = getCacheKey(text, settings);
+                const cached = translationCache.get(cacheKey);
+                if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
+                    // 使用缓存结果
+                    try {
+                        onPartial(cached.result, '', null);
+                        resolve(cached.result);
+                    } catch (e) {
+                        reject(e);
+                    }
+                    return;
+                }
+
+                // 清理过期缓存
+                cleanExpiredCache();
+
                 let port = null;
                 let settled = false;
                 const debugCallback = typeof onDebug === 'function' ? onDebug : null;
@@ -52,7 +91,15 @@
                             try { onPartial(latestCumulative, '', msg.think); } catch (err) { console.warn('处理思考增量时出错:', err); }
                         }
                         if (msg.done) {
-                            finalize(() => resolve({ final: msg.final || '', think: msg.think || '' }));
+                            const finalResult = msg.final || '';
+                            // 添加到缓存
+                            if (translationCache.size >= CACHE_MAX_SIZE) {
+                                // 删除最旧的条目
+                                const firstKey = translationCache.keys().next().value;
+                                translationCache.delete(firstKey);
+                            }
+                            translationCache.set(cacheKey, { result: finalResult, timestamp: Date.now() });
+                            finalize(() => resolve({ final: finalResult, think: msg.think || '' }));
                         }
                     });
                 } else {

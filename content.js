@@ -10,7 +10,7 @@ let currentIconMeta = null;
 
 // --- 新增控制参数 (用户确认需求) ---
 // 1) 选区稳定延迟: 避免无意快速划过触发
-const STABLE_DELAY_MS = 160;
+let STABLE_DELAY_MS = 160;
 // 2) 最大翻译长度: 超出则不创建 tooltip / 不发起翻译
 const MAX_TRANSLATE_LENGTH = 25600;
 // 3) 自动翻译速率限制: 每秒最多自动翻译次数
@@ -24,6 +24,7 @@ let autoTranslateTimestamps = []; // 过去 1 秒内已执行的自动翻译时�
 
 // 新增：鼠标容错变量
 let lastMousedownPosition = null; // { x, y, time }
+let lastMousedownTarget = null; // 记录 mousedown 的目标元素
 const MIN_SELECTION_DISTANCE = 5; // 最小选区移动距离（像素），避免误触
 const MAX_SELECTION_TIME = 2000; // 最大选区时间（毫秒），避免长时间拖拽
 
@@ -125,9 +126,10 @@ function isInteractiveElement(target) {
 
 // --- 加载持久化数据 ---
 // 加载自动翻译开关状态及是否启用选中 tooltip
-storageGet('sync', ['isAutoTranslateEnabled', 'enableSelectionTooltip'], (result) => {
+storageGet('sync', ['isAutoTranslateEnabled', 'enableSelectionTooltip', 'selectionDelay'], (result) => {
     try { isAutoTranslateEnabled = !!(result && result.isAutoTranslateEnabled); } catch (e) { /* ignore */ }
     try { if (result && typeof result.enableSelectionTooltip !== 'undefined') enableSelectionTooltip = !!result.enableSelectionTooltip; } catch (e) { }
+    try { if (result && typeof result.selectionDelay === 'number' && result.selectionDelay >= 0 && result.selectionDelay <= 2000) STABLE_DELAY_MS = result.selectionDelay; } catch (e) { }
 });
 
 // panel size/position persistence moved to ui/tooltip.js
@@ -166,6 +168,9 @@ if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') 
             }
             if (Object.prototype.hasOwnProperty.call(changes, 'enableSelectionTooltip')) {
                 try { enableSelectionTooltip = !!changes.enableSelectionTooltip.newValue; } catch (e) { }
+            }
+            if (Object.prototype.hasOwnProperty.call(changes, 'selectionDelay')) {
+                try { if (typeof changes.selectionDelay.newValue === 'number' && changes.selectionDelay.newValue >= 0 && changes.selectionDelay.newValue <= 2000) STABLE_DELAY_MS = changes.selectionDelay.newValue; } catch (e) { }
             }
         } catch (e) { /* ignore */ }
     });
@@ -391,6 +396,11 @@ document.addEventListener('mouseup', async function (event) {
         return;
     }
 
+    // 如果 mousedown 在交互元素上，不要触发扩展逻辑，以减少对日常操作的影响
+    if (lastMousedownTarget && isInteractiveElement(lastMousedownTarget)) {
+        return;
+    }
+
     // 先读取选中文本（用于允许在某些交互元素上放行，例如导航中的 <a>）
     const selectedTextEarly = getSelectedText();
     const isSelectionCollapsedEarly = !window.getSelection() || window.getSelection().isCollapsed;
@@ -515,12 +525,17 @@ document.addEventListener('mousedown', function (event) {
     pointerDownInsideUI = !!(iconHit || panelHit || tooltipHit);
     // 记录 mousedown 位置，用于容错检查
     lastMousedownPosition = { x: event.pageX, y: event.pageY, time: performance.now() };
+    lastMousedownTarget = event.target; // 记录目标元素
     // If it's a right-click (button === 2), do not remove the tooltip or clear the selection,
     // so native context menu / copy will work as expected. Only remove on left-clicks outside the tooltip.
     if (event.button === 2) {
         return;
     }
     if (pointerDownInsideUI) {
+        return;
+    }
+    // 如果 mousedown 在交互元素上，不要 dismissUI，以避免干扰输入框等元素的正常操作
+    if (isInteractiveElement(event.target)) {
         return;
     }
     // Do not clear the user's selection when dismissing the tooltip on mousedown,
@@ -532,6 +547,18 @@ document.addEventListener('mousedown', function (event) {
 document.addEventListener('keydown', function (event) {
     if (event.key === 'Escape') {
         dismissUI({ clearSelection: true });
+    }
+
+    // 添加快捷键：Ctrl+Shift+T 触发翻译选中文本
+    if (event.ctrlKey && event.shiftKey && event.key === 'T') {
+        event.preventDefault();
+        const selectedText = getSelectedText();
+        if (selectedText && selectedText.length >= 2) {
+            const anchor = lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number'
+                ? { pageX: lastMouse.x, pageY: lastMouse.y }
+                : null;
+            createTooltip(selectedText, anchor, true);
+        }
     }
 });
 

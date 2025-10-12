@@ -644,6 +644,7 @@ document.addEventListener('DOMContentLoaded', () => {
         'openaiSettings',
         'isAutoTranslateEnabled',
         'enableSelectionTooltip',
+        'selectionDelay',
         'debugMode',
         'promptTemplate',
         'model',
@@ -741,6 +742,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 const enabled = (result.enableSelectionTooltip === undefined) ? true : !!result.enableSelectionTooltip;
                 enableSelectionTooltipCheckbox.checked = enabled;
             }
+            // selection delay
+            const selectionDelayInput = document.getElementById('selectionDelay');
+            if (selectionDelayInput) {
+                const delay = typeof result.selectionDelay === 'number' ? result.selectionDelay : 160;
+                selectionDelayInput.value = delay;
+            }
             // no collapse label inputs to populate (labels are inline/static)
         } catch (e) { }
 
@@ -835,6 +842,14 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             if (enableSelectionTooltipCheckbox) {
                 payload.enableSelectionTooltip = !!enableSelectionTooltipCheckbox.checked;
+            }
+            // selection delay
+            const selectionDelayInput = document.getElementById('selectionDelay');
+            if (selectionDelayInput) {
+                const delay = parseInt(selectionDelayInput.value, 10);
+                if (!isNaN(delay) && delay >= 0 && delay <= 2000) {
+                    payload.selectionDelay = delay;
+                }
             }
         } catch (e) { }
 

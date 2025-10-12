@@ -69,6 +69,12 @@
       </div>
 
       <div class="form-group">
+        <label for="selectionDelay">选区稳定延迟 (毫秒)</label>
+        <input id="selectionDelay" type="number" min="0" max="2000" step="50" placeholder="160" />
+        <small class="field-hint">鼠标释放后等待多长时间再显示翻译提示。较短时间响应更快，但可能误触。</small>
+      </div>
+
+      <div class="form-group">
         <label for="debugMode">调试模式 (Debug)</label>
         <div style="display:flex; align-items:center; gap:8px; margin-top:6px;">
           <input id="debugMode" type="checkbox" />
@@ -92,41 +98,40 @@
         <small class="field-hint">留空将使用默认模板。点击“测试翻译”以验证效果。</small>
       </div>
 
-      <div class="form-group generation-params">
+            <div class="form-group generation-params">
         <label>生成参数 (采样配置):</label>
         <div class="param-grid">
           <div class="param-item">
             <label for="temperature">Temperature</label>
-            <input id="temperature" type="text" inputmode="decimal" />
+            <input id="temperature" type="text" inputmode="decimal" title="控制生成文本的随机性。值越高（0.7-1.0）生成更具创造性和多样性，越低（0.1-0.3）生成更保守和确定性。" />
           </div>
           <div class="param-item">
             <label for="top_p">Top P</label>
-            <input id="top_p" type="text" inputmode="decimal" />
+            <input id="top_p" type="text" inputmode="decimal" title="核采样参数，控制考虑的词汇范围。值越低（0.1-0.5）生成更保守，值越高（0.9-1.0）生成更具多样性。" />
           </div>
           <div class="param-item">
             <label for="top_k">Top K</label>
-            <input id="top_k" type="text" inputmode="numeric" />
+            <input id="top_k" type="text" inputmode="numeric" title="限制每次生成时考虑的最高概率词汇数量。较小值（10-50）生成更保守，较大值（100+）生成更具多样性。" />
           </div>
           <div class="param-item">
             <label for="num_ctx">Context Window</label>
-            <input id="num_ctx" type="text" inputmode="numeric" />
+            <input id="num_ctx" type="text" inputmode="numeric" title="模型可以处理的上下文长度（token数量）。较大值允许处理更长文本，但消耗更多内存。" />
           </div>
           <div class="param-item">
             <label for="num_predict">Max Tokens</label>
-            <input id="num_predict" type="text" inputmode="numeric" />
-            <small class="field-hint">根据原文与模型自动调整（含思考输出），当数值 ≤ 0 时自动，最低 512</small>
+            <input id="num_predict" type="text" inputmode="numeric" title="生成文本的最大长度（token数量）。根据原文与模型自动调整（含思考输出），当数值 ≤ 0 时自动，最低 512。" />
           </div>
           <div class="param-item">
             <label for="min_p">Min P</label>
-            <input id="min_p" type="text" inputmode="decimal" />
+            <input id="min_p" type="text" inputmode="decimal" title="最小概率阈值，过滤掉概率过低的词汇。值越高（0.01-0.1）生成质量更高但更保守。" />
           </div>
           <div class="param-item">
             <label for="presence_penalty">Presence Penalty</label>
-            <input id="presence_penalty" type="text" inputmode="decimal" />
+            <input id="presence_penalty" type="text" inputmode="decimal" title="惩罚已出现词汇的重复出现。值越高（0.1-2.0）减少重复，增加多样性。" />
           </div>
           <div class="param-item" style="align-items:center;display:flex;gap:8px;">
-            <input id="enableThinking" type="checkbox" />
-            <label for="enableThinking" style="margin:0;">启用“思考”模式（使用推荐采样参数）</label>
+            <input id="enableThinking" type="checkbox" title="启用思考模式，让模型在生成答案前进行推理思考，可能产生更准确的结果，但会增加响应时间。" />
+            <label for="enableThinking" style="margin:0;">启用"思考"模式(使用推荐采样参数)</label>
           </div>
         </div>
       </div>
