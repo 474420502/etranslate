@@ -129,7 +129,6 @@ textarea {
 
 .form-row {
   display: flex;
-  gap: 15px;
   align-items: flex-start;
 }
 
@@ -137,6 +136,33 @@ textarea {
   flex: 1;
   margin-bottom: 0;
 }
+
+/* inline compact children inside .form-row: label + select on one line */
+.form-row > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.form-row > div label {
+  margin: 0;
+  white-space: nowrap;
+  flex: 0 0 auto;
+  font-size: 13px;
+}
+
+.form-row > div select {
+  width: auto; /* override global 100% */
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 8px;
+  height: 34px;
+  box-sizing: border-box;
+}
+
+ 
 
 .generation-params > label {
   font-weight: 600;

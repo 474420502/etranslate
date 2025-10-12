@@ -3,20 +3,40 @@
     const DEFAULT_SERVICE_TYPE = 'ollama';
     const DEFAULT_SOURCE_LANG = 'zh';
     const DEFAULT_TARGET_LANG = 'en';
-    const DEFAULT_PROMPT_TEMPLATE = [
-        'Translator is a professional translator.',
-        'Identify the input language automatically.',
-        'Only output the translated text without additional explanation.',
-        'Translate to Target Language Perfectly: {{targetLangName}}',
-        'Source text:',
-        '{{text}}'
-    ].join('\n');
+    const DEFAULT_PROMPT_LANGUAGE = 'zh';
+
+    const PROMPT_TEMPLATES = {
+        'zh': [
+            '你是一位专业翻译。将以下文本翻译为 **{{targetLangName}}**，并完美保留原始格式。直接输出译文，不要添加任何额外内容。',
+            '---',
+            '{{text}}'
+        ].join('\n'),
+        'en': [
+            'Translate to **{{targetLangName}}**. Preserve original formatting. Output only the translation.',
+            '---',
+            '{{text}}'
+        ].join('\n'),
+        'ja': [
+            'あなたはプロの翻訳者です。以下のテキストを **{{targetLangName}}** に翻訳し、元のフォーマットを完全に保持してください。翻訳のみを出力し、追加のコンテンツは含めないでください。',
+            '---',
+            '{{text}}'
+        ].join('\n')
+    };
+
+    const getDefaultPromptTemplate = (language = DEFAULT_PROMPT_LANGUAGE) => {
+        return PROMPT_TEMPLATES[language] || PROMPT_TEMPLATES[DEFAULT_PROMPT_LANGUAGE];
+    };
+
+    const DEFAULT_PROMPT_TEMPLATE = getDefaultPromptTemplate();
 
     const DEFAULT_OLLAMA_SETTINGS = {
         model: 'llama3:latest',
         apiEndpoint: 'http://localhost:11434',
         requestTemplate: '',
-        extraHeaders: ''
+        extraHeaders: '',
+        min_p: 0,
+        presence_penalty: 0,
+        enable_thinking: false
     };
 
     const DEFAULT_OPENAI_SETTINGS = {
@@ -24,7 +44,10 @@
         apiEndpoint: 'https://api.openai.com/v1/chat/completions',
         apiKey: '',
         requestTemplate: '',
-        extraHeaders: ''
+        extraHeaders: '',
+        min_p: 0,
+        presence_penalty: 0,
+        enable_thinking: false
     };
 
     const STORAGE_KEYS = [
@@ -33,6 +56,10 @@
         'targetLang',
         'ollamaSettings',
         'openaiSettings',
+        'min_p',
+        'presence_penalty',
+        'enable_thinking',
+        'debugMode',
         'isAutoTranslateEnabled',
         'enableSelectionTooltip',
         'promptTemplate',
@@ -109,13 +136,29 @@
             }
         }
 
+        // backwards-compatible simple keys
+        if (typeof raw.min_p !== 'undefined') {
+            if (!('min_p' in ollama)) ollama.min_p = raw.min_p;
+            if (!('min_p' in openai)) openai.min_p = raw.min_p;
+        }
+        if (typeof raw.presence_penalty !== 'undefined') {
+            if (!('presence_penalty' in ollama)) ollama.presence_penalty = raw.presence_penalty;
+            if (!('presence_penalty' in openai)) openai.presence_penalty = raw.presence_penalty;
+        }
+        if (typeof raw.enable_thinking !== 'undefined') {
+            if (!('enable_thinking' in ollama)) ollama.enable_thinking = raw.enable_thinking;
+            if (!('enable_thinking' in openai)) openai.enable_thinking = raw.enable_thinking;
+        }
+
         const sourceLang = raw.sourceLang || DEFAULT_SOURCE_LANG;
         const targetLang = raw.targetLang || DEFAULT_TARGET_LANG;
+        const promptLanguage = raw.promptLanguage || DEFAULT_PROMPT_LANGUAGE;
         const isAutoTranslateEnabled = !!raw.isAutoTranslateEnabled;
         const enableSelectionTooltip = (typeof raw.enableSelectionTooltip === 'undefined') ? true : !!raw.enableSelectionTooltip;
         const storedTemplate = (typeof raw.promptTemplate === 'string') ? raw.promptTemplate : '';
         const sanitizedTemplate = storedTemplate ? storedTemplate.replace(/\r\n/g, '\n') : '';
         const promptTemplate = sanitizedTemplate || DEFAULT_PROMPT_TEMPLATE;
+        const debugMode = !!raw.debugMode;
 
         ollama.promptTemplate = promptTemplate;
         openai.promptTemplate = promptTemplate;
@@ -125,12 +168,14 @@
             serviceType,
             sourceLang,
             targetLang,
+            promptLanguage,
             promptTemplate,
             active,
             ollama,
             openai,
             isAutoTranslateEnabled,
-            enableSelectionTooltip
+            enableSelectionTooltip,
+            debugMode
         };
     };
 

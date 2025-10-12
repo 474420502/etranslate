@@ -30,25 +30,34 @@
       <input id="modelManual" type="text" placeholder="手动输入模型名（OpenAI 或 其他）" style="display:none;margin-top:6px;" />
     </div>
 
-      <div class="form-row">
-        <div class="form-group inline-field">
-          <label for="sourceLang">源语言:</label>
+      <div class="form-row form-group  ">
+        <div >
+          <label for="sourceLang">原文:</label>
           <select id="sourceLang">
             <option value="auto">自动检测</option>
-            <option value="zh">中文（简体）</option>
-            <option value="zh-TW">中文（繁體）</option>
+            <option value="zh">中文简体</option>
+            <option value="zh-TW">中文繁體</option>
             <option value="en">English</option>
             <option value="ja">日本語</option>
           </select>
         </div>
-        <div class="form-group inline-field">
-          <label for="targetLang">目标语言:</label>
+        <div  >
+          <label for="targetLang">译为:</label>
           <select id="targetLang">
             <option value="en">English</option>
-            <option value="zh">中文（简体）</option>
-            <option value="zh-TW">中文（繁體）</option>
+            <option value="zh">中文简体</option>
+            <option value="zh-TW">中文繁體</option>
           </select>
         </div>
+      </div>
+
+      <div class="form-group">
+        <label for="promptLanguage">提示词语言:</label>
+        <select id="promptLanguage">
+          <option value="zh">中文</option>
+          <option value="en">English</option>
+        </select>
+        <small class="field-hint">选择默认提示词模板使用的语言</small>
       </div>
 
       <div class="form-group">
@@ -56,6 +65,14 @@
         <div style="display:flex; align-items:center; gap:8px; margin-top:6px;">
           <input id="enableSelectionTooltip" type="checkbox" />
           <div style="font-size:13px;color:#444;">启用后在选中时显示翻译 tooltip；关闭后仅通过右键菜单触发翻译。</div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="debugMode">调试模式 (Debug)</label>
+        <div style="display:flex; align-items:center; gap:8px; margin-top:6px;">
+          <input id="debugMode" type="checkbox" />
+          <div style="font-size:13px;color:#444;">开启后会在翻译面板左侧显示 Debug 标签，展示请求 JSON 和响应内容。</div>
         </div>
       </div>
 
@@ -98,6 +115,18 @@
             <label for="num_predict">Max Tokens</label>
             <input id="num_predict" type="text" inputmode="numeric" />
             <small class="field-hint">根据原文与模型自动调整（含思考输出），当数值 ≤ 0 时自动，最低 512</small>
+          </div>
+          <div class="param-item">
+            <label for="min_p">Min P</label>
+            <input id="min_p" type="text" inputmode="decimal" />
+          </div>
+          <div class="param-item">
+            <label for="presence_penalty">Presence Penalty</label>
+            <input id="presence_penalty" type="text" inputmode="decimal" />
+          </div>
+          <div class="param-item" style="align-items:center;display:flex;gap:8px;">
+            <input id="enableThinking" type="checkbox" />
+            <label for="enableThinking" style="margin:0;">启用“思考”模式（使用推荐采样参数）</label>
           </div>
         </div>
       </div>

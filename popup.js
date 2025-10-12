@@ -20,10 +20,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const temperatureInput = document.getElementById('temperature');
     const topKInput = document.getElementById('top_k');
     const topPInput = document.getElementById('top_p');
+    const minPInput = document.getElementById('min_p');
+    const presencePenaltyInput = document.getElementById('presence_penalty');
+    const enableThinkingCheckbox = document.getElementById('enableThinking');
+    const debugModeCheckbox = document.getElementById('debugMode');
     const numCtxInput = document.getElementById('num_ctx');
     const numPredictInput = document.getElementById('num_predict');
     const promptTemplateTextarea = document.getElementById('promptTemplate');
     const promptTemplateResetButton = document.getElementById('promptTemplateReset');
+    const promptLanguageSelect = document.getElementById('promptLanguage');
+
+    const getThinkingEnabled = () => !!(enableThinkingCheckbox && enableThinkingCheckbox.checked);
 
     const DEFAULT_BASE = 'http://localhost:11434';
     const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
@@ -32,14 +39,26 @@ document.addEventListener('DOMContentLoaded', () => {
     const DEFAULT_SERVICE_TYPE = 'ollama';
     const DEFAULT_SOURCE_LANG = 'zh';
     const DEFAULT_TARGET_LANG = 'en';
-    const DEFAULT_PROMPT_TEMPLATE = [
-        'Translator is a professional translator.',
-        'Identify the input language automatically.',
-        'Only output the translated text without additional explanation.',
-        'Translate to Target Language Perfectly: {{targetLangName}}',
-        'Source text:',
-        '{{text}}'
-    ].join('\n');
+    const DEFAULT_PROMPT_LANGUAGE = 'zh';
+
+    const PROMPT_TEMPLATES = {
+        'zh': [
+            '你是一位专业翻译。将以下文本翻译为 **{{targetLangName}}**，并完美保留原始格式。直接输出译文，不要添加任何额外内容。',
+            '---',
+            '{{text}}'
+        ].join('\n'),
+        'en': [
+            'Translate to **{{targetLangName}}**. Preserve original formatting. Output only the translation.',
+            '---',
+            '{{text}}'
+        ].join('\n')
+    };
+
+    const getDefaultPromptTemplate = (language = DEFAULT_PROMPT_LANGUAGE) => {
+        return PROMPT_TEMPLATES[language] || PROMPT_TEMPLATES[DEFAULT_PROMPT_LANGUAGE];
+    };
+
+    const DEFAULT_PROMPT_TEMPLATE = getDefaultPromptTemplate();
 
     const createDefaultOllamaSettings = () => ({
         model: FALLBACK_MODELS[0],
@@ -49,6 +68,10 @@ document.addEventListener('DOMContentLoaded', () => {
         temperature: 0.95,
         top_k: 40,
         top_p: 0.9,
+        min_p: 0,
+        presence_penalty: 0,
+        enable_thinking: false,
+        think: false,
         num_ctx: 32768,
         num_predict: 32
     });
@@ -62,6 +85,10 @@ document.addEventListener('DOMContentLoaded', () => {
         temperature: 0.7,
         top_k: 40,
         top_p: 0.9,
+        min_p: 0,
+        presence_penalty: 0,
+        enable_thinking: false,
+        think: false,
         num_ctx: 32768,
         num_predict: 32
     });
@@ -70,9 +97,12 @@ document.addEventListener('DOMContentLoaded', () => {
         serviceType: DEFAULT_SERVICE_TYPE,
         sourceLang: DEFAULT_SOURCE_LANG,
         targetLang: DEFAULT_TARGET_LANG,
+        promptLanguage: DEFAULT_PROMPT_LANGUAGE,
         ollama: createDefaultOllamaSettings(),
         openai: createDefaultOpenAISettings()
     };
+
+    cachedState.debugMode = false;
 
 
     let enableSelectionTooltipCheckbox = null;
@@ -390,6 +420,8 @@ document.addEventListener('DOMContentLoaded', () => {
         temperature: { min: 0, max: 2, integer: false },
         top_k: { min: 1, integer: true },
         top_p: { min: 0, max: 1, integer: false },
+        min_p: { min: 0, max: 1, integer: false },
+        presence_penalty: { min: -2, max: 2, integer: false },
         num_ctx: { min: 1, integer: true },
         num_predict: { min: 512, integer: true, allowAuto: true }
     };
@@ -424,8 +456,13 @@ document.addEventListener('DOMContentLoaded', () => {
         normalized.temperature = normalizeNumber(normalized.temperature, base.temperature, PARAM_RULES.temperature);
         normalized.top_k = normalizeNumber(normalized.top_k, base.top_k, PARAM_RULES.top_k);
         normalized.top_p = normalizeNumber(normalized.top_p, base.top_p, PARAM_RULES.top_p);
+        normalized.min_p = normalizeNumber(normalized.min_p, base.min_p, PARAM_RULES.min_p);
+        normalized.presence_penalty = normalizeNumber(normalized.presence_penalty, base.presence_penalty, PARAM_RULES.presence_penalty);
         normalized.num_ctx = normalizeNumber(normalized.num_ctx, base.num_ctx, PARAM_RULES.num_ctx);
         normalized.num_predict = normalizeNumber(normalized.num_predict, base.num_predict, PARAM_RULES.num_predict);
+        const baseThinking = !!(base?.enable_thinking || base?.think);
+        const thinkingValue = !!(normalized.enable_thinking || normalized.think || baseThinking);
+        normalized.enable_thinking = thinkingValue;
         return normalized;
     };
 
@@ -435,18 +472,25 @@ document.addEventListener('DOMContentLoaded', () => {
         temperatureInput.value = normalized.temperature;
         topKInput.value = normalized.top_k;
         topPInput.value = normalized.top_p;
+        if (minPInput) minPInput.value = normalized.min_p !== undefined ? normalized.min_p : '';
+        if (presencePenaltyInput) presencePenaltyInput.value = normalized.presence_penalty !== undefined ? normalized.presence_penalty : '';
         numCtxInput.value = normalized.num_ctx;
         numPredictInput.value = normalized.num_predict;
+        if (enableThinkingCheckbox) enableThinkingCheckbox.checked = !!normalized.enable_thinking;
     };
 
     const readGenerationParamsFromInputs = (defaults) => {
         if (!temperatureInput || !topKInput || !topPInput || !numCtxInput || !numPredictInput) return {};
+        const thinkingEnabled = getThinkingEnabled();
         return {
             temperature: normalizeNumber(temperatureInput.value, defaults.temperature, PARAM_RULES.temperature),
             top_k: normalizeNumber(topKInput.value, defaults.top_k, PARAM_RULES.top_k),
             top_p: normalizeNumber(topPInput.value, defaults.top_p, PARAM_RULES.top_p),
+            min_p: normalizeNumber(minPInput ? minPInput.value : undefined, defaults.min_p, PARAM_RULES.min_p),
+            presence_penalty: normalizeNumber(presencePenaltyInput ? presencePenaltyInput.value : undefined, defaults.presence_penalty, PARAM_RULES.presence_penalty),
             num_ctx: normalizeNumber(numCtxInput.value, defaults.num_ctx, PARAM_RULES.num_ctx),
-            num_predict: normalizeNumber(numPredictInput.value, defaults.num_predict, PARAM_RULES.num_predict)
+            num_predict: normalizeNumber(numPredictInput.value, defaults.num_predict, PARAM_RULES.num_predict),
+            enable_thinking: thinkingEnabled
         };
     };
 
@@ -595,10 +639,12 @@ document.addEventListener('DOMContentLoaded', () => {
         'serviceType',
         'sourceLang',
         'targetLang',
+        'promptLanguage',
         'ollamaSettings',
         'openaiSettings',
         'isAutoTranslateEnabled',
         'enableSelectionTooltip',
+        'debugMode',
         'promptTemplate',
         'model',
         'apiEndpoint',
@@ -606,6 +652,8 @@ document.addEventListener('DOMContentLoaded', () => {
         'requestTemplate',
         'extraHeaders',
         'temperature',
+        'min_p',
+        'presence_penalty',
         'top_k',
         'top_p',
         'num_ctx',
@@ -616,6 +664,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         cachedState.sourceLang = result.sourceLang || DEFAULT_SOURCE_LANG;
         cachedState.targetLang = result.targetLang || DEFAULT_TARGET_LANG;
+        cachedState.promptLanguage = result.promptLanguage || DEFAULT_PROMPT_LANGUAGE;
 
         const defaultOllama = createDefaultOllamaSettings();
         const defaultOpenai = createDefaultOpenAISettings();
@@ -665,14 +714,18 @@ document.addEventListener('DOMContentLoaded', () => {
             cachedState.openai[key] = normalizeNumber(result[key], defaultOpenai[key], PARAM_RULES[key]);
         };
 
-        ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach(propagateLegacyParam);
+        ['temperature', 'min_p', 'presence_penalty', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach(propagateLegacyParam);
 
         cachedState.serviceType = storedServiceType;
+        cachedState.debugMode = !!result.debugMode;
 
         // ensure dropdowns reflect stored values
         serviceTypeSelect.value = storedServiceType;
         sourceLangSelect.value = cachedState.sourceLang;
         targetLangSelect.value = cachedState.targetLang;
+        if (promptLanguageSelect) {
+            promptLanguageSelect.value = cachedState.promptLanguage;
+        }
 
         if (storedServiceType !== 'ollama') {
             const fallbackModel = cachedState.ollama.model || FALLBACK_MODELS[0];
@@ -690,6 +743,10 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             // no collapse label inputs to populate (labels are inline/static)
         } catch (e) { }
+
+        if (debugModeCheckbox) {
+            debugModeCheckbox.checked = cachedState.debugMode;
+        }
 
         if (promptTemplateTextarea) {
             const storedTemplate = typeof result.promptTemplate === 'string'
@@ -767,7 +824,12 @@ document.addEventListener('DOMContentLoaded', () => {
             openaiSettings: openaiToSave
         };
 
-        const removalKeys = ['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders', 'temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'];
+        cachedState.debugMode = !!(debugModeCheckbox && debugModeCheckbox.checked);
+        payload.debugMode = cachedState.debugMode;
+        const enableThinking = getThinkingEnabled();
+        payload.enable_thinking = enableThinking;
+
+        const removalKeys = ['model', 'apiEndpoint', 'apiKey', 'requestTemplate', 'extraHeaders', 'temperature', 'min_p', 'presence_penalty', 'top_k', 'top_p', 'num_ctx', 'num_predict', 'enable_thinking', 'think'];
 
         // include tooltip enable setting
         try {
@@ -836,6 +898,23 @@ document.addEventListener('DOMContentLoaded', () => {
         cachedState.targetLang = targetLangSelect.value || DEFAULT_TARGET_LANG;
     });
 
+    if (promptLanguageSelect) {
+        promptLanguageSelect.addEventListener('change', () => {
+            cachedState.promptLanguage = promptLanguageSelect.value || DEFAULT_PROMPT_LANGUAGE;
+            // 当语言改变时，如果当前模板是默认模板，则自动更新
+            if (promptTemplateTextarea) {
+                const currentTemplate = promptTemplateTextarea.value.trim();
+                const defaultTemplate = getDefaultPromptTemplate(DEFAULT_PROMPT_LANGUAGE);
+                const defaultTemplateZh = getDefaultPromptTemplate('zh');
+                const defaultTemplateEn = getDefaultPromptTemplate('en');
+                // 如果当前模板是默认模板之一，则更新为新语言的默认模板
+                if (currentTemplate === defaultTemplateZh || currentTemplate === defaultTemplateEn || currentTemplate === '' || currentTemplate === defaultTemplate) {
+                    promptTemplateTextarea.value = getDefaultPromptTemplate(promptLanguageSelect.value);
+                }
+            }
+        });
+    }
+
     serviceTypeSelect.addEventListener('change', () => {
         captureCurrentServiceInputs();
         const newType = ensureServiceType(serviceTypeSelect.value);
@@ -843,10 +922,46 @@ document.addEventListener('DOMContentLoaded', () => {
         applyServiceSettings(newType, { reloadModels: newType === 'ollama' });
     });
 
+    // Apply recommended sampling presets when thinking mode toggled
+    if (enableThinkingCheckbox) {
+        enableThinkingCheckbox.addEventListener('change', () => {
+            const checked = !!enableThinkingCheckbox.checked;
+            // thinking mode preset
+            if (checked) {
+                if (temperatureInput) temperatureInput.value = '0.6';
+                if (topPInput) topPInput.value = '0.95';
+                if (topKInput) topKInput.value = '20';
+                if (minPInput) minPInput.value = '0';
+                if (presencePenaltyInput) presencePenaltyInput.value = '0';
+            } else {
+                // non-thinking suggested defaults
+                if (temperatureInput) temperatureInput.value = '0.7';
+                if (topPInput) topPInput.value = '0.8';
+                if (topKInput) topKInput.value = '20';
+                if (minPInput) minPInput.value = '0';
+                if (presencePenaltyInput) presencePenaltyInput.value = '0';
+            }
+
+            const currentType = ensureServiceType(serviceTypeSelect.value || cachedState.serviceType);
+            if (currentType === 'openai') {
+                cachedState.openai = Object.assign({}, cachedState.openai, { enable_thinking: checked });
+            } else {
+                cachedState.ollama = Object.assign({}, cachedState.ollama, { enable_thinking: checked });
+            }
+        });
+    }
+
     if (promptTemplateResetButton && promptTemplateTextarea) {
         promptTemplateResetButton.addEventListener('click', () => {
-            promptTemplateTextarea.value = DEFAULT_PROMPT_TEMPLATE;
+            const currentLanguage = promptLanguageSelect ? promptLanguageSelect.value : DEFAULT_PROMPT_LANGUAGE;
+            promptTemplateTextarea.value = getDefaultPromptTemplate(currentLanguage);
             try { promptTemplateTextarea.focus(); } catch (e) { /* ignore */ }
+        });
+    }
+
+    if (debugModeCheckbox) {
+        debugModeCheckbox.addEventListener('change', () => {
+            cachedState.debugMode = !!debugModeCheckbox.checked;
         });
     }
 
@@ -945,11 +1060,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (overrides.requestTemplate) payload.requestTemplate = overrides.requestTemplate;
                 if (overrides.promptTemplate) payload.promptTemplate = overrides.promptTemplate;
                 if (overrides.extraHeaders) payload.extraHeaders = overrides.extraHeaders;
-                ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
+                ['temperature', 'min_p', 'presence_penalty', 'top_k', 'top_p', 'num_ctx', 'num_predict', 'enable_thinking', 'think'].forEach((key) => {
                     if (overrides[key] !== undefined && overrides[key] !== null) {
                         payload[key] = overrides[key];
                     }
                 });
+                if (overrides.debugMode !== undefined) {
+                    payload.debugMode = !!overrides.debugMode;
+                }
                 port.postMessage(payload);
             } catch (err) {
                 cleanup();
@@ -975,11 +1093,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 serviceType: currentType,
                 sourceLang: sourceLangSelect.value,
                 targetLang: targetLangSelect.value,
+                promptLanguage: promptLanguageSelect ? promptLanguageSelect.value : DEFAULT_PROMPT_LANGUAGE,
                 apiEndpoint: endpoint,
                 model: currentType === 'openai'
                     ? ((modelManualInput.value || '').trim() || cachedState.openai.model || '')
                     : (modelSelect.value || cachedState.ollama.model || FALLBACK_MODELS[0])
             };
+
+            overrides.debugMode = cachedState.debugMode;
 
             if (promptTemplateTextarea) {
                 const liveTemplate = sanitizePromptTemplate(promptTemplateTextarea.value || '');
@@ -1013,7 +1134,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const defaults = currentType === 'openai' ? createDefaultOpenAISettings() : createDefaultOllamaSettings();
             const liveParams = readGenerationParamsFromInputs(defaults);
-            ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
+            // include min_p and presence_penalty in test overrides as well
+            ['temperature', 'top_k', 'top_p', 'min_p', 'presence_penalty', 'num_ctx', 'num_predict'].forEach((key) => {
                 if (liveParams[key] !== undefined && liveParams[key] !== null) {
                     overrides[key] = liveParams[key];
                     if (currentType === 'openai') {
@@ -1023,6 +1145,16 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                 }
             });
+
+            // always include the enable_thinking checkbox state in overrides so background can apply presets
+            try {
+                overrides.enable_thinking = getThinkingEnabled();
+                if (currentType === 'openai') {
+                    cachedState.openai.enable_thinking = overrides.enable_thinking;
+                } else {
+                    cachedState.ollama.enable_thinking = overrides.enable_thinking;
+                }
+            } catch (e) { }
 
             const result = await runTestTranslation(text, overrides);
             testResultPre.textContent = result || '[无结果]';

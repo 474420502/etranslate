@@ -7,11 +7,15 @@
     // safe references with fallbacks
     const fetchActiveSettingsCached = storage.fetchActiveSettingsCached || function (cb) { if (cb) cb({}); };
 
-    async function translateText(text, onPartial) {
+    const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
+
+    async function translateText(text, onPartial, onDebug, options = {}) {
         return new Promise((resolve, reject) => {
             fetchActiveSettingsCached((settings) => {
                 let port = null;
                 let settled = false;
+                const debugCallback = typeof onDebug === 'function' ? onDebug : null;
+                let latestCumulative = '';
                 const createPort = () => {
                     try {
                         if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.connect === 'function') {
@@ -32,13 +36,20 @@
                 if (port && port.onMessage && typeof port.onMessage.addListener === 'function') {
                     port.onMessage.addListener((msg) => {
                         if (!msg) return;
+                        if (msg.debug && debugCallback) {
+                            try { debugCallback(msg.debug); } catch (err) { console.warn('处理调试信息失败:', err); }
+                        }
                         if (msg.error) {
                             finalize(() => reject(new Error(msg.error)));
                             return;
                         }
                         if (msg.partial || msg.cumulative) {
                             const cumulative = msg.cumulative || msg.partial || '';
+                            latestCumulative = cumulative;
                             try { onPartial(cumulative, msg.partial || '', msg.think || null); } catch (callbackErr) { console.warn('处理翻译增量时出错:', callbackErr); }
+                        }
+                        if (msg.think !== undefined && msg.partial === undefined && msg.cumulative === undefined) {
+                            try { onPartial(latestCumulative, '', msg.think); } catch (err) { console.warn('处理思考增量时出错:', err); }
                         }
                         if (msg.done) {
                             finalize(() => resolve({ final: msg.final || '', think: msg.think || '' }));
@@ -67,6 +78,16 @@
                 if (active.apiKey) payload.apiKey = active.apiKey;
                 if (active.requestTemplate) payload.requestTemplate = active.requestTemplate;
                 if (active.extraHeaders) payload.extraHeaders = active.extraHeaders;
+                const thinkingFlag = !!(active.enable_thinking || active.think || settings?.enable_thinking || settings?.think);
+                if (thinkingFlag) {
+                    payload.enable_thinking = thinkingFlag;
+                }
+                const debugModeOverride = (options && options.debugMode !== undefined) ? !!options.debugMode : undefined;
+                if (debugModeOverride !== undefined) {
+                    payload.debugMode = debugModeOverride;
+                } else if (settings && hasOwn(settings, 'debugMode')) {
+                    payload.debugMode = !!settings.debugMode;
+                }
 
                 try {
                     port.postMessage(payload);
@@ -85,9 +106,28 @@
         const thinkPre = (opts && opts.thinkPre) ? opts.thinkPre : null;
         const thinkDetails = (opts && opts.thinkDetails) ? opts.thinkDetails : null;
         const retryButton = tooltip._retryButton || null;
+        const debugPane = (opts && opts.debugPane) ? opts.debugPane : null;
+        const debugEnabled = !!(opts && opts.debugEnabled);
+
+        const updateThinkButtons = (think) => {
+            if (!thinkPre) return;
+            const hasThink = !!(think && think.trim().length > 0);
+            try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !hasThink; } catch (e) { }
+            try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !hasThink; } catch (e) { }
+            try { if (thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
+        };
 
         if (tooltip.isTranslating) return;
         tooltip.isTranslating = true;
+
+        try {
+            if (debugPane && typeof debugPane.setDebugEnabled === 'function') {
+                debugPane.setDebugEnabled(debugEnabled);
+            }
+            if (debugPane && typeof debugPane.resetDebug === 'function') {
+                debugPane.resetDebug();
+            }
+        } catch (e) { console.warn('初始化调试面板失败:', e); }
 
         if (retryButton) {
             try {
@@ -136,19 +176,32 @@
             let rafScheduled = false;
             let lastStatsUpdate = 0;
             const STATS_UPDATE_MS = 150; // at most update stats every ~150ms
+            let currentThinkText = '';
+            let thinkPartialBuffer = '';
+            let thinkRafScheduled = false;
 
-            const scheduleRender = () => {
-                if (rafScheduled) return;
-                rafScheduled = true;
+            const scheduleUpdate = (updateFn, scheduledFlag) => {
+                if (scheduledFlag.value) return;
+                scheduledFlag.value = true;
                 requestAnimationFrame(() => {
                     try {
                         if (document.body.contains(tooltip)) {
-                            resultBlock.textContent = partialBuffer || '';
+                            updateFn();
                         }
                     } catch (e) { /* ignore rendering errors */ }
-                    rafScheduled = false;
+                    scheduledFlag.value = false;
                 });
             };
+
+            const scheduleRender = () => scheduleUpdate(
+                () => { resultBlock.textContent = partialBuffer || ''; },
+                { value: rafScheduled }
+            );
+
+            const scheduleThinkRender = () => scheduleUpdate(
+                () => { if (thinkPre) thinkPre.textContent = thinkPartialBuffer || ''; },
+                { value: thinkRafScheduled }
+            );
 
             const res = await translateText(selectedText, (cumulative, partial, think) => {
                 if (!document.body.contains(tooltip)) return;
@@ -164,15 +217,27 @@
 
                 scheduleRender();
 
+                if (typeof think === 'string') {
+                    currentThinkText = think;
+                    thinkPartialBuffer = think || '';
+                    scheduleThinkRender();
+                }
+
                 // Update lightweight stats at a limited frequency to avoid heavy computations each chunk
                 try {
                     const now = Date.now();
-                    if (startTime === null) { startTime = now; totalChars = (partialBuffer || '').length; }
-                    else totalChars = (partialBuffer || '').length;
+                    const translationLength = (partialBuffer || '').length;
+                    const thinkLength = currentThinkText.length;
+                    const combinedLength = translationLength + thinkLength;
+                    if (startTime === null) {
+                        startTime = now;
+                    }
+                    totalChars = combinedLength;
                     if (now - lastStatsUpdate > STATS_UPDATE_MS) {
                         const elapsed = Math.max(0.001, (now - startTime) / 1000);
                         const charsPerSec = Math.round(totalChars / elapsed);
-                        const estTokensPerSec = Math.round(charsToTokens(totalChars) / Math.max(0.001, elapsed));
+                        const estTokens = charsToTokens(totalChars);
+                        const estTokensPerSec = Math.round(estTokens / Math.max(0.001, elapsed));
                         statusSpan.textContent = `接收中 · ${charsPerSec} 字/秒 · 约 ${estTokensPerSec} t/s`;
                         statusSpan.style.color = '#bbb';
                         lastStatsUpdate = now;
@@ -181,32 +246,36 @@
 
                 try { if (thinkPre && thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
                 if (statusSpan.textContent === '正在连接...') statusSpan.textContent = '接收数据中...';
-                if (typeof think === 'string' && thinkPre) {
+                if (typeof think === 'string') {
                     try {
-                        thinkPre.textContent = think || '';
-                        try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
-                        try { if (thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
-                        try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
+                        // already scheduled via RAF in streaming; ensure buttons and details state are updated
+                        updateThinkButtons(think);
                         if (think && think.trim().length > 0 && thinkDetails && !thinkDetails.hasAttribute('open')) {
                             try { thinkDetails.setAttribute('open', ''); } catch (e) { }
                         }
                     } catch (e) { }
                 }
-            });
+            }, (debugInfo) => {
+                if (!document.body.contains(tooltip)) return;
+                if (debugPane && typeof debugPane.updateDebug === 'function') {
+                    try { debugPane.updateDebug(debugInfo); } catch (e) { console.warn('更新调试信息失败:', e); }
+                }
+            }, { debugMode: debugEnabled });
 
             if (!document.body.contains(tooltip)) return;
 
             const final = (res && typeof res === 'object') ? (res.final || '') : (res || '');
             const think = (res && typeof res === 'object') ? (res.think || '') : '';
+            if (typeof think === 'string' && think) {
+                currentThinkText = think;
+                thinkPartialBuffer = think || '';
+                // flush final think render immediately
+                try {
+                    if (document.body.contains(tooltip) && thinkPre) thinkPre.textContent = thinkPartialBuffer;
+                } catch (e) { }
+            }
             try { tooltip.dataset.think = think; } catch (e) { }
-            try {
-                if (thinkPre) {
-                    thinkPre.textContent = think || '';
-                    try { if (thinkPre._copyBtn) thinkPre._copyBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
-                    try { if (thinkPre._updateCopyBtn) thinkPre._updateCopyBtn(); } catch (e) { }
-                    try { if (thinkPre._downloadBtn) thinkPre._downloadBtn.disabled = !(think && think.trim().length > 0); } catch (e) { }
-                }
-            } catch (e) { }
+            updateThinkButtons(think);
 
             try { tooltip._translateRetries = 0; } catch (e) { }
 
@@ -215,9 +284,12 @@
             try {
                 const now = Date.now();
                 const elapsed = Math.max(0.001, ((now - (startTime || now)) / 1000));
-                const chars = totalChars || (final ? final.length : 0);
-                const charsPerSec = Math.round(chars / elapsed);
-                const estTokens = charsToTokens(chars);
+                const translationLength = (final || '').length;
+                const thinkLength = (think || currentThinkText || '').length;
+                const combinedChars = translationLength + thinkLength;
+                const effectiveChars = combinedChars || totalChars;
+                const charsPerSec = Math.round(effectiveChars / elapsed);
+                const estTokens = charsToTokens(effectiveChars);
                 const estTokensPerSec = Math.round(estTokens / elapsed);
                 statusSpan.textContent = `完成 · ${charsPerSec} 字/秒 · 平均 ${estTokensPerSec} t/s (${estTokens} t)`;
                 statusSpan.style.color = '#188038';

@@ -177,7 +177,7 @@ chrome.runtime.onConnect.addListener((port) => {
         if (msg.extraHeaders) {
             settings.extraHeaders = msg.extraHeaders;
         }
-        ['temperature', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
+        ['temperature', 'min_p', 'presence_penalty', 'top_k', 'top_p', 'num_ctx', 'num_predict'].forEach((key) => {
             if (msg[key] !== undefined && msg[key] !== null && msg[key] !== '') {
                 const numeric = Number(msg[key]);
                 if (Number.isFinite(numeric)) {
@@ -192,6 +192,12 @@ chrome.runtime.onConnect.addListener((port) => {
                 }
             }
         });
+        if (msg.enable_thinking !== undefined || msg.think !== undefined) {
+            settings.enable_thinking = !!(msg.enable_thinking || msg.think);
+        }
+        if (msg.debugMode !== undefined) {
+            settings.debugMode = !!msg.debugMode;
+        }
         // allow per-request overrides for source/target language
         const requestTarget = msg.targetLang || settings.targetLang;
         const requestSource = msg.sourceLang || settings.sourceLang;
@@ -236,6 +242,98 @@ chrome.runtime.onConnect.addListener((port) => {
 
             // build request body using requestTemplate if provided
             const template = (msg.requestTemplate || settings.requestTemplate || '').trim();
+            const enableThinkingFlag = !!(msg.enable_thinking || msg.think || settings.enable_thinking || settings.think);
+            settings.enable_thinking = enableThinkingFlag;
+            const debugMode = (msg.debugMode !== undefined) ? !!msg.debugMode : !!settings.debugMode;
+            settings.debugMode = debugMode;
+
+            const maskSensitiveHeaders = (src) => {
+                const out = {};
+                if (!src) return out;
+                Object.entries(src).forEach(([k, v]) => {
+                    if (k == null) return;
+                    const lower = String(k).toLowerCase();
+                    if (lower === 'authorization' || lower === 'x-api-key') {
+                        out[k] = '[REDACTED]';
+                    } else {
+                        out[k] = v;
+                    }
+                });
+                return out;
+            };
+
+            const collectHeaders = (headersLike) => {
+                const out = {};
+                if (!headersLike) return out;
+                try {
+                    if (typeof headersLike.forEach === 'function') {
+                        headersLike.forEach((value, key) => {
+                            out[key] = value;
+                        });
+                        return out;
+                    }
+                    if (typeof headersLike.entries === 'function') {
+                        for (const [key, value] of headersLike.entries()) {
+                            out[key] = value;
+                        }
+                        return out;
+                    }
+                    if (typeof headersLike === 'object') {
+                        return { ...headersLike };
+                    }
+                } catch (e) {
+                    // ignore
+                }
+                return out;
+            };
+
+            const formatJsonSafely = (value) => {
+                if (value == null) return '';
+                if (typeof value === 'string') {
+                    const trimmed = value.trim();
+                    if (!trimmed) return '';
+                    try {
+                        const parsed = JSON.parse(trimmed);
+                        return JSON.stringify(parsed, null, 2);
+                    } catch (e) {
+                        return value;
+                    }
+                }
+                try {
+                    return JSON.stringify(value, null, 2);
+                } catch (e) {
+                    return String(value);
+                }
+            };
+
+            // If enable_thinking is set, and no explicit numeric overrides for key sampling exist in msg,
+            // apply recommended presets to settings so they take effect even when the UI didn't set numbers.
+            // Presets chosen based on user's guidance: thinking vs non-thinking.
+            if (enableThinkingFlag) {
+                // only override when explicit numeric values are not already set on settings
+                if (!Number.isFinite(settings.temperature)) settings.temperature = 0.6;
+                if (!Number.isFinite(settings.top_p)) settings.top_p = 0.95;
+                if (!Number.isFinite(settings.top_k)) settings.top_k = 20;
+                if (!Number.isFinite(settings.min_p)) settings.min_p = 0;
+                if (!Number.isFinite(settings.presence_penalty)) settings.presence_penalty = 0;
+            } else {
+                // non-thinking suggested defaults
+                if (!Number.isFinite(settings.temperature)) settings.temperature = 0.7;
+                if (!Number.isFinite(settings.top_p)) settings.top_p = 0.8;
+                if (!Number.isFinite(settings.top_k)) settings.top_k = 20;
+                if (!Number.isFinite(settings.min_p)) settings.min_p = 0;
+                if (!Number.isFinite(settings.presence_penalty)) settings.presence_penalty = 0;
+            }
+
+            // Warn that when a custom template is supplied it may ignore sampling fields; template authors should include placeholders
+            // such as {{temperature}} {{top_p}} {{top_k}} {{min_p}} {{presence_penalty}} {{think}} if they want those applied.
+            if (template && template.length > 0) {
+                // check roughly whether template contains any sampling placeholders
+                const hasSamplingPlaceholder = /\{\{\s*(temperature|top_p|top_k|min_p|presence_penalty|think)\s*\}\}/i.test(template);
+                if (!hasSamplingPlaceholder) {
+                    console.warn('[etranslate] Custom requestTemplate provided but it does not contain sampling placeholders; sampling params may be ignored by the template.');
+                }
+            }
             const headers = { 'Content-Type': 'application/json' };
             if (settings.extraHeaders) {
                 try {
@@ -267,6 +365,8 @@ chrome.runtime.onConnect.addListener((port) => {
 
             const temperature = Number.isFinite(settings.temperature) ? settings.temperature : undefined;
             const topP = Number.isFinite(settings.top_p) ? settings.top_p : undefined;
+            const minP = Number.isFinite(settings.min_p) ? settings.min_p : undefined;
+            const presencePenalty = Number.isFinite(settings.presence_penalty) ? settings.presence_penalty : undefined;
             const topK = Number.isFinite(settings.top_k) ? Math.max(1, Math.round(settings.top_k)) : undefined;
             const numCtx = Number.isFinite(settings.num_ctx) ? Math.max(1, Math.round(settings.num_ctx)) : undefined;
             const numPredict = Number.isFinite(settings.num_predict) ? Math.max(1, Math.round(settings.num_predict)) : undefined;
@@ -280,6 +380,8 @@ chrome.runtime.onConnect.addListener((port) => {
                     .replace(/\{\{\s*messages\s*\}\}/g, jsonSafe([{ role: 'user', content: prompt }]))
                     .replace(/\{\{\s*temperature\s*\}\}/g, temperature === undefined ? 'null' : jsonSafe(temperature))
                     .replace(/\{\{\s*top_p\s*\}\}/g, topP === undefined ? 'null' : jsonSafe(topP))
+                    .replace(/\{\{\s*min_p\s*\}\}/g, minP === undefined ? 'null' : jsonSafe(minP))
+                    .replace(/\{\{\s*presence_penalty\s*\}\}/g, presencePenalty === undefined ? 'null' : jsonSafe(presencePenalty))
                     .replace(/\{\{\s*top_k\s*\}\}/g, topK === undefined ? 'null' : jsonSafe(topK))
                     .replace(/\{\{\s*num_ctx\s*\}\}/g, numCtx === undefined ? 'null' : jsonSafe(numCtx))
                     .replace(/\{\{\s*num_predict\s*\}\}/g, numPredict === undefined ? 'null' : jsonSafe(numPredict));
@@ -290,6 +392,8 @@ chrome.runtime.onConnect.addListener((port) => {
                     const openaiBody = { model: settings.model, messages, stream: true };
                     if (temperature !== undefined) openaiBody.temperature = temperature;
                     if (topP !== undefined) openaiBody.top_p = topP;
+                    if (presencePenalty !== undefined) openaiBody.presence_penalty = presencePenalty;
+                    if (minP !== undefined) openaiBody.min_p = minP;
                     if (numPredict !== undefined) openaiBody.max_tokens = numPredict;
                     body = JSON.stringify(openaiBody);
                     if (settings.apiKey) {
@@ -304,6 +408,8 @@ chrome.runtime.onConnect.addListener((port) => {
                     const options = {};
                     if (temperature !== undefined) options.temperature = temperature;
                     if (topP !== undefined) options.top_p = topP;
+                    if (minP !== undefined) options.min_p = minP;
+                    if (presencePenalty !== undefined) options.presence_penalty = presencePenalty;
                     if (topK !== undefined) options.top_k = topK;
                     if (numCtx !== undefined) options.num_ctx = numCtx;
                     if (numPredict !== undefined) options.num_predict = numPredict;
@@ -312,6 +418,19 @@ chrome.runtime.onConnect.addListener((port) => {
                     }
                     body = JSON.stringify(ollamaPayload);
                 }
+            }
+
+            if (debugMode) {
+                const debugHeaders = maskSensitiveHeaders(headers);
+                safePostMessage(port, {
+                    debug: {
+                        type: 'request',
+                        method: 'POST',
+                        url: apiUrl,
+                        headers: debugHeaders,
+                        body: formatJsonSafely(body)
+                    }
+                }, () => disconnected);
             }
 
             const response = await fetch(apiUrl, {
@@ -330,11 +449,17 @@ chrome.runtime.onConnect.addListener((port) => {
                     errText = '[无法读取错误响应正文]';
                 }
 
-                const headers = {};
-                try {
-                    response.headers.forEach((v, k) => { headers[k] = v; });
-                } catch (e) {
-                    // ignore
+                const headers = collectHeaders(response.headers);
+
+                if (debugMode) {
+                    safePostMessage(port, {
+                        debug: {
+                            type: 'response',
+                            status: response.status,
+                            headers: maskSensitiveHeaders(headers),
+                            body: formatJsonSafely(errText)
+                        }
+                    }, () => disconnected);
                 }
 
                 const message = { error: `请求失败: ${response.status} ${response.statusText} - ${errText}`, status: response.status, headers };
@@ -350,7 +475,18 @@ chrome.runtime.onConnect.addListener((port) => {
             // If response.body is a ReadableStream (streaming), use the streaming handler.
             // Otherwise, fall back to reading the full text and return it as a final result.
             if (response.body && typeof response.body.getReader === 'function') {
-                await handleStreamResponseByFormat(response, port, () => disconnected, isOpenAI);
+                const finalInfo = await handleStreamResponseByFormat(response, port, () => disconnected, isOpenAI);
+                if (debugMode) {
+                    safePostMessage(port, {
+                        debug: {
+                            type: 'response',
+                            status: response.status,
+                            headers: maskSensitiveHeaders(collectHeaders(response.headers)),
+                            body: formatJsonSafely(finalInfo && finalInfo.final != null ? finalInfo.final : ''),
+                            think: finalInfo && finalInfo.think != null ? finalInfo.think : ''
+                        }
+                    }, () => disconnected);
+                }
             } else {
                 // Non-streaming response: read text and send as final
                 let text = '';
@@ -360,6 +496,17 @@ chrome.runtime.onConnect.addListener((port) => {
                     text = '';
                 }
                 safePostMessage(port, { done: true, final: text, think: '' }, () => disconnected);
+                if (debugMode) {
+                    safePostMessage(port, {
+                        debug: {
+                            type: 'response',
+                            status: response.status,
+                            headers: maskSensitiveHeaders(collectHeaders(response.headers)),
+                            body: formatJsonSafely(text),
+                            think: ''
+                        }
+                    }, () => disconnected);
+                }
             }
 
         } catch (err) {

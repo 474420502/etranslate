@@ -14,6 +14,10 @@ export const DEFAULT_OLLAMA_SETTINGS = {
     temperature: 0.90,
     top_k: 128,
     top_p: 0.7,
+    min_p: 0,
+    presence_penalty: 0,
+    enable_thinking: false,
+    think: false,
     num_ctx: 32768,
     num_predict: 12800
 };
@@ -27,18 +31,34 @@ export const DEFAULT_OPENAI_SETTINGS = {
     temperature: 0.90,
     top_k: 128,
     top_p: 0.7,
+    min_p: 0,
+    presence_penalty: 0,
+    enable_thinking: false,
+    think: false,
     num_ctx: 32768,
     num_predict: 12800
 };
 
-export const DEFAULT_PROMPT_TEMPLATE = [
-    'Translator is a professional translator.',
-    'Identify the input language automatically.',
-    'Only output the translated text without additional explanation.',
-    'Translate to Target Language Perfectly: {{targetLangName}}',
-    'Source text:',
-    '{{text}}'
-].join('\n');
+export const DEFAULT_PROMPT_LANGUAGE = 'zh';
+
+export const PROMPT_TEMPLATES = {
+    'zh': [
+        '你是一位专业翻译。将以下文本翻译为 **{{targetLangName}}**，并完美保留原始格式。直接输出译文，不要添加任何额外内容。',
+        '---',
+        '{{text}}'
+    ].join('\n'),
+    'en': [
+        'Translate to **{{targetLangName}}**. Preserve original formatting. Output only the translation.',
+        '---',
+        '{{text}}'
+    ].join('\n')
+};
+
+export const getDefaultPromptTemplate = (language = DEFAULT_PROMPT_LANGUAGE) => {
+    return PROMPT_TEMPLATES[language] || PROMPT_TEMPLATES[DEFAULT_PROMPT_LANGUAGE];
+};
+
+export const DEFAULT_PROMPT_TEMPLATE = getDefaultPromptTemplate();
 
 export const MIN_NUM_PREDICT = 512;
 
@@ -123,9 +143,14 @@ export const DEFAULT_SETTINGS = {
     temperature: DEFAULT_OLLAMA_SETTINGS.temperature,
     top_k: DEFAULT_OLLAMA_SETTINGS.top_k,
     top_p: DEFAULT_OLLAMA_SETTINGS.top_p,
+    min_p: DEFAULT_OLLAMA_SETTINGS.min_p,
+    presence_penalty: DEFAULT_OLLAMA_SETTINGS.presence_penalty,
+    enable_thinking: DEFAULT_OLLAMA_SETTINGS.enable_thinking,
+    think: DEFAULT_OLLAMA_SETTINGS.think,
     num_ctx: DEFAULT_OLLAMA_SETTINGS.num_ctx,
     num_predict: DEFAULT_OLLAMA_SETTINGS.num_predict,
-    promptTemplate: DEFAULT_PROMPT_TEMPLATE
+    promptTemplate: DEFAULT_PROMPT_TEMPLATE,
+    debugMode: false
 };
 
 const extensionAPI = (() => {
@@ -270,10 +295,10 @@ export function buildPrompt(text, targetLang, sourceLang, template) {
         if (!lang) return defaultLabel || '';
         const normalized = String(lang);
         if (normalized === 'auto') return 'Auto-detected language';
-        if (normalized === 'zh' || normalized === 'zh-CN') return 'Simplified Chinese';
-        if (normalized === 'zh-TW' || normalized === 'zh-Hant') return 'Traditional Chinese';
+        if (normalized === 'zh' || normalized === 'zh-CN') return '中文';
+        if (normalized === 'zh-TW' || normalized === 'zh-Hant') return '繁體中文';
         if (normalized === 'en') return 'English';
-        if (normalized === 'ja') return 'Japanese';
+        if (normalized === 'ja') return '日本語';
         return normalized;
     };
 
@@ -362,9 +387,13 @@ export async function loadSettings() {
         'temperature',
         'top_k',
         'top_p',
+        'min_p',
+        'presence_penalty',
         'num_ctx',
         'num_predict',
-        'promptTemplate'
+        'promptTemplate',
+        'enable_thinking',
+        'debugMode'
     ];
 
     const result = await safeStorageGet(keys);
@@ -448,6 +477,24 @@ export async function loadSettings() {
             ollamaSettings.top_p = Math.min(1, Math.max(0, val));
         }
     }
+    if (result.min_p !== undefined) {
+        if (serviceType === 'openai') {
+            const val = propagateNumeric(result.min_p, openaiSettings.min_p);
+            openaiSettings.min_p = Math.min(1, Math.max(0, val));
+        } else {
+            const val = propagateNumeric(result.min_p, ollamaSettings.min_p);
+            ollamaSettings.min_p = Math.min(1, Math.max(0, val));
+        }
+    }
+    if (result.presence_penalty !== undefined) {
+        if (serviceType === 'openai') {
+            const val = propagateNumeric(result.presence_penalty, openaiSettings.presence_penalty);
+            openaiSettings.presence_penalty = Math.min(2, Math.max(-2, val));
+        } else {
+            const val = propagateNumeric(result.presence_penalty, ollamaSettings.presence_penalty);
+            ollamaSettings.presence_penalty = Math.min(2, Math.max(-2, val));
+        }
+    }
     if (result.num_ctx !== undefined) {
         if (serviceType === 'openai') {
             const val = propagateNumeric(result.num_ctx, openaiSettings.num_ctx);
@@ -457,6 +504,27 @@ export async function loadSettings() {
             ollamaSettings.num_ctx = Math.max(1, Math.round(val));
         }
     }
+    const resolveThinkingFlag = (source) => {
+        if (!source || typeof source !== 'object') return undefined;
+        return !!(source.enable_thinking || source.think);
+    };
+
+    const globalThinking = resolveThinkingFlag(result);
+    const defaultOllamaThinking = resolveThinkingFlag(DEFAULT_OLLAMA_SETTINGS) ?? false;
+    const defaultOpenAIThinking = resolveThinkingFlag(DEFAULT_OPENAI_SETTINGS) ?? false;
+    const ollamaThinkingCandidate = resolveThinkingFlag(ollamaSettings);
+    const openaiThinkingCandidate = resolveThinkingFlag(openaiSettings);
+
+    const finalOllamaThinking = globalThinking !== undefined
+        ? globalThinking
+        : (ollamaThinkingCandidate !== undefined ? ollamaThinkingCandidate : defaultOllamaThinking);
+
+    const finalOpenAIThinking = globalThinking !== undefined
+        ? globalThinking
+        : (openaiThinkingCandidate !== undefined ? openaiThinkingCandidate : defaultOpenAIThinking);
+
+    ollamaSettings.enable_thinking = finalOllamaThinking;
+    openaiSettings.enable_thinking = finalOpenAIThinking;
     if (result.num_predict !== undefined) {
         if (serviceType === 'openai') {
             const val = propagateNumeric(result.num_predict, openaiSettings.num_predict);
@@ -493,6 +561,7 @@ export async function loadSettings() {
         serviceType,
         sourceLang: result.sourceLang || DEFAULT_COMMON_SETTINGS.sourceLang,
         targetLang: result.targetLang || DEFAULT_COMMON_SETTINGS.targetLang,
+        promptLanguage: result.promptLanguage || DEFAULT_PROMPT_LANGUAGE,
         model: activeSettings.model || DEFAULT_OLLAMA_SETTINGS.model,
         apiEndpoint: activeSettings.apiEndpoint || (serviceType === 'openai' ? DEFAULT_OPENAI_SETTINGS.apiEndpoint : DEFAULT_OLLAMA_SETTINGS.apiEndpoint),
         apiKey: activeSettings.apiKey || '',
@@ -503,6 +572,13 @@ export async function loadSettings() {
         top_p: propagateNumeric(activeSettings.top_p, fallbackSettings.top_p),
         num_ctx: propagateNumeric(activeSettings.num_ctx, fallbackSettings.num_ctx),
         num_predict: propagateNumeric(activeSettings.num_predict, fallbackSettings.num_predict),
+        min_p: propagateNumeric(activeSettings.min_p, fallbackSettings.min_p),
+        presence_penalty: propagateNumeric(activeSettings.presence_penalty, fallbackSettings.presence_penalty),
+        enable_thinking: !!activeSettings.enable_thinking,
+        think: !!(Object.prototype.hasOwnProperty.call(activeSettings, 'think')
+            ? activeSettings.think
+            : activeSettings.enable_thinking),
+        debugMode: !!result.debugMode,
         promptTemplate,
         ollamaSettings,
         openaiSettings
@@ -525,24 +601,74 @@ export function createStreamState() {
         streamBuffer: '',
         isThink: false,
         thinkBuffer: '',
+        currentThinkTag: null,
         visibleCumulative: ''
     };
 }
 
 export function processStreamChunk(port, state, chunk, isDisconnected) {
+    // Input validation
+    if (typeof chunk !== 'string' || !chunk) {
+        return true; // Skip empty or invalid chunks
+    }
+
     state.streamBuffer += chunk;
     const maxTagLen = 8;
 
     while (true) {
         if (state.isThink) {
-            const endIdx = state.streamBuffer.indexOf('</think>');
+            const tag = state.currentThinkTag || 'think';
+            const closing = `</${tag}>`;
+            const endIdx = state.streamBuffer.indexOf(closing);
             if (endIdx === -1) {
+                // Check if we have a potential partial closing tag at the end
+                const partialClosing = state.streamBuffer.slice(-closing.length);
+                const isPartialMatch = closing.startsWith(partialClosing) && partialClosing.length > 0;
+
+                if (isPartialMatch) {
+                    // Keep the partial closing tag in buffer for next chunk
+                    const keep = Math.max(closing.length - 1, maxTagLen - 1);
+                    const take = state.streamBuffer.length - keep;
+                    if (take > 0) {
+                        state.thinkBuffer += state.streamBuffer.slice(0, take);
+                        state.streamBuffer = state.streamBuffer.slice(take);
+                        // send incremental think updates so UI can show internal info while streaming
+                        try {
+                            safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+                        } catch (e) {
+                            // ignore send errors
+                        }
+                    }
+                } else {
+                    // No partial match, process normally
+                    const keep = Math.min(state.streamBuffer.length, maxTagLen - 1);
+                    const take = state.streamBuffer.length - keep;
+                    if (take > 0) {
+                        state.thinkBuffer += state.streamBuffer.slice(0, take);
+                        state.streamBuffer = state.streamBuffer.slice(take);
+                        // send incremental think updates so UI can show internal info while streaming
+                        try {
+                            safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+                        } catch (e) {
+                            // ignore send errors
+                        }
+                    }
+                }
+                break;
+            }
+
+            // Found complete closing tag
+            // Validate that this is actually a complete closing tag (not part of larger text)
+            const charAfterTag = state.streamBuffer[endIdx + closing.length];
+            const isValidClosing = charAfterTag === undefined || /\s|[.,!?;:]/.test(charAfterTag) || endIdx + closing.length >= state.streamBuffer.length;
+
+            if (!isValidClosing) {
+                // This might be a false positive, treat as regular content
                 const keep = Math.min(state.streamBuffer.length, maxTagLen - 1);
                 const take = state.streamBuffer.length - keep;
                 if (take > 0) {
                     state.thinkBuffer += state.streamBuffer.slice(0, take);
                     state.streamBuffer = state.streamBuffer.slice(take);
-                    // send incremental think updates so UI can show internal info while streaming
                     try {
                         safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
                     } catch (e) {
@@ -553,15 +679,64 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
             }
 
             state.thinkBuffer += state.streamBuffer.slice(0, endIdx);
-            state.streamBuffer = state.streamBuffer.slice(endIdx + '</think>'.length);
+            state.streamBuffer = state.streamBuffer.slice(endIdx + closing.length);
             // send think update after closing tag as well
             try {
                 safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
             } catch (e) { }
             state.isThink = false;
+            state.currentThinkTag = null;
+            // Debug: Log think mode exit
+            console.debug(`[etranslate] Exited think mode, think content length: ${state.thinkBuffer.length}`);
             continue;
         } else {
-            const startIdx = state.streamBuffer.indexOf('<think>');
+            // Look for opening tags, but be more careful about partial matches
+            const idxThink = state.streamBuffer.indexOf('<think>');
+            const idxThough = state.streamBuffer.indexOf('<though>');
+
+            // Check for partial opening tags at the end of buffer
+            const partialThink = state.streamBuffer.slice(-7); // '<think>' is 7 chars
+            const partialThough = state.streamBuffer.slice(-8); // '<though>' is 8 chars
+
+            const hasPartialThink = '<think>'.startsWith(partialThink) && partialThink.length > 0 && partialThink !== '<think>';
+            const hasPartialThough = '<though>'.startsWith(partialThough) && partialThough.length > 0 && partialThough !== '<though>';
+
+            let startIdx = -1;
+            let foundTag = null;
+
+            // Only consider complete tags, ignore partial ones at buffer end
+            if (idxThink !== -1 && !hasPartialThink) {
+                // Validate that this is actually a complete opening tag
+                const charAfterTag = state.streamBuffer[idxThink + 7]; // '<think>' is 7 chars
+                const isValidOpening = charAfterTag === undefined || /\s|[.,!?;:]/.test(charAfterTag) || idxThink + 7 >= state.streamBuffer.length;
+                if (isValidOpening) {
+                    startIdx = idxThink;
+                    foundTag = 'think';
+                }
+            } else if (idxThough !== -1 && !hasPartialThough) {
+                // Validate that this is actually a complete opening tag
+                const charAfterTag = state.streamBuffer[idxThough + 8]; // '<though>' is 8 chars
+                const isValidOpening = charAfterTag === undefined || /\s|[.,!?;:]/.test(charAfterTag) || idxThough + 8 >= state.streamBuffer.length;
+                if (isValidOpening) {
+                    startIdx = idxThough;
+                    foundTag = 'though';
+                }
+            }
+
+            // If we have partial tags at the end, don't process yet
+            if ((hasPartialThink || hasPartialThough) && startIdx === -1) {
+                const keep = Math.max(7, maxTagLen - 1); // Keep enough for '<think>' or '<though>'
+                const take = state.streamBuffer.length - keep;
+                if (take > 0) {
+                    const visible = state.streamBuffer.slice(0, take);
+                    state.visibleCumulative += visible;
+                    const delivered = safePostMessage(port, { partial: visible, cumulative: state.visibleCumulative }, isDisconnected);
+                    if (!delivered) return false;
+                    state.streamBuffer = state.streamBuffer.slice(take);
+                }
+                break;
+            }
+
             if (startIdx === -1) {
                 const keep = Math.min(state.streamBuffer.length, maxTagLen - 1);
                 const take = state.streamBuffer.length - keep;
@@ -581,8 +756,12 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
                 const delivered = safePostMessage(port, { partial: visible, cumulative: state.visibleCumulative }, isDisconnected);
                 if (!delivered) return false;
             }
-            state.streamBuffer = state.streamBuffer.slice(startIdx + '<think>'.length);
+            // consume the opening tag and enter think mode using the detected tag
+            state.streamBuffer = state.streamBuffer.slice(startIdx + (`<${foundTag}>`).length);
             state.isThink = true;
+            state.currentThinkTag = foundTag;
+            // Debug: Log think mode entry
+            console.debug(`[etranslate] Entered think mode with tag: ${foundTag}`);
             continue;
         }
     }
@@ -598,7 +777,7 @@ export async function handleStreamResponse(response, port, isDisconnected) {
 
     const flushLine = (line) => {
         const trimmed = line.trim();
-        if (!trimmed) return;
+        if (!trimmed) return null;
         try {
             const payload = JSON.parse(trimmed);
 
@@ -608,23 +787,35 @@ export async function handleStreamResponse(response, port, isDisconnected) {
 
             if (typeof payload.response === 'string' && payload.response.length > 0) {
                 const ok = processStreamChunk(port, state, payload.response, isDisconnected);
-                if (!ok) return true;
+                if (!ok) {
+                    return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
+                }
             }
 
             if (payload.done) {
+                // Ensure all remaining buffer content is processed
                 if (state.streamBuffer) {
-                    state.visibleCumulative += state.streamBuffer;
+                    if (state.isThink) {
+                        // If we're still in think mode, add remaining buffer to think content
+                        state.thinkBuffer += state.streamBuffer;
+                        try {
+                            safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+                        } catch (e) { }
+                    } else {
+                        // Add remaining buffer to visible content
+                        state.visibleCumulative += state.streamBuffer;
+                    }
                     state.streamBuffer = '';
                 }
                 const finalText = state.visibleCumulative;
                 const thinkText = state.thinkBuffer || '';
                 safePostMessage(port, { done: true, final: finalText, think: thinkText }, isDisconnected);
-                return true;
+                return { final: finalText, think: thinkText };
             }
         } catch (err) {
             console.warn('无法解析流式行:', trimmed, err);
         }
-        return false;
+        return null;
     };
 
     while (true) {
@@ -639,20 +830,21 @@ export async function handleStreamResponse(response, port, isDisconnected) {
             buffer = buffer.slice(newlineIndex + 1);
             const finished = flushLine(line);
             if (finished) {
-                return;
+                return finished;
             }
         }
     }
 
     if (buffer.length > 0) {
         const finished = flushLine(buffer);
-        if (finished) return;
+        if (finished) return finished;
     }
     if (state.streamBuffer) {
         state.visibleCumulative += state.streamBuffer;
         state.streamBuffer = '';
     }
     safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
+    return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
 }
 
 export async function handleStreamResponseByFormat(response, port, isDisconnected, isOpenAI) {
@@ -690,7 +882,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                         const delta = ch.delta || {};
                         if (delta.content) {
                             const ok = processStreamChunk(port, state, delta.content, isDisconnected);
-                            if (!ok) return;
+                            if (!ok) return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
                         }
                     }
                 } catch (err) {
@@ -704,7 +896,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                     }
                     if (typeof payload.response === 'string' && payload.response.length > 0) {
                         const ok = processStreamChunk(port, state, payload.response, isDisconnected);
-                        if (!ok) return;
+                        if (!ok) return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
                     }
                     if (payload.done) {
                         if (state.streamBuffer) {
@@ -712,7 +904,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                             state.streamBuffer = '';
                         }
                         safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
-                        return;
+                        return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
                     }
                 } catch (err) {
                     console.warn('无法解析流式行:', line, err);
@@ -729,7 +921,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                 state.streamBuffer = '';
             }
             safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
-            return;
+            return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
         }
         try {
             const payload = JSON.parse(text);
@@ -761,7 +953,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                 }
                 const thinkText = typeof payload.think === 'string' ? payload.think : state.thinkBuffer || '';
                 safePostMessage(port, { done: true, final: state.visibleCumulative, think: thinkText }, isDisconnected);
-                return;
+                return { final: state.visibleCumulative, think: thinkText };
             }
 
             if (payload.response) {
@@ -773,7 +965,7 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                     state.streamBuffer = '';
                 }
                 safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
-                return;
+                return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
             }
         } catch (err) {
             // ignore
@@ -786,4 +978,5 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
     }
 
     safePostMessage(port, { done: true, final: state.visibleCumulative, think: state.thinkBuffer || '' }, isDisconnected);
+    return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
 }

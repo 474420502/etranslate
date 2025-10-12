@@ -29,10 +29,13 @@
 
             this._tabs = {
                 original: this._createTabButton('原文', 'original'),
-                think: this._createTabButton('Think', 'think')
+                think: this._createTabButton('Think', 'think'),
+                debug: this._createTabButton('Debug', 'debug')
             };
             this._tabBar.appendChild(this._tabs.original);
             this._tabBar.appendChild(this._tabs.think);
+            this._tabBar.appendChild(this._tabs.debug);
+            this._tabs.debug.style.display = 'none';
 
             this._tabViews = document.createElement('div');
             this._tabViews.style.cssText = 'flex:1 1 auto; min-height:0; position:relative; display:flex;';
@@ -68,10 +71,40 @@
             this._tabViews.appendChild(this._originalView);
             this._tabViews.appendChild(this._thinkView);
 
+            this._debugView = document.createElement('div');
+            this._debugView.className = 'etr-debug';
+            this._debugView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:6px 8px 12px; gap:10px;';
+
+            this._debugEmpty = document.createElement('div');
+            this._debugEmpty.style.cssText = 'font-size:12px; color:rgba(230,233,240,0.62);';
+            this._debugEmpty.textContent = '开启调试模式后，请求与响应内容会显示在此处。';
+            this._debugView.appendChild(this._debugEmpty);
+
+            const buildDebugSection = (labelText) => {
+                const container = document.createElement('div');
+                container.style.cssText = 'display:flex; flex-direction:column; gap:4px;';
+                const label = document.createElement('div');
+                label.style.cssText = 'font-size:11px; text-transform:uppercase; letter-spacing:0.05em; color:rgba(255,255,255,0.68);';
+                label.textContent = labelText;
+                const pre = document.createElement('pre');
+                pre.style.cssText = 'margin:0; padding:8px; border-radius:6px; background:rgba(0,0,0,0.12); color:#e6e9f0; font-family:Menlo,Consolas,monospace; font-size:12px; line-height:1.55; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow:auto;';
+                container.appendChild(label);
+                container.appendChild(pre);
+                this._debugView.appendChild(container);
+                return pre;
+            };
+
+            this._debugRequestPre = buildDebugSection('Request');
+            this._debugResponsePre = buildDebugSection('Response');
+
+            this._tabViews.appendChild(this._debugView);
+
             this._root.appendChild(this._tabBar);
             this._root.appendChild(this._tabViews);
 
             this._bindEvents();
+            this._activeTab = 'original';
+            this._debugEnabled = false;
             this.setActiveTab('original');
             this._updateThinkButtons();
 
@@ -107,6 +140,9 @@
             };
             this._tabs.original.addEventListener('click', this._onTabClick);
             this._tabs.think.addEventListener('click', this._onTabClick);
+            if (this._tabs.debug) {
+                this._tabs.debug.addEventListener('click', this._onTabClick);
+            }
 
             this._onCopyClick = async () => {
                 if (!this._thinkScroll.textContent) return;
@@ -166,7 +202,13 @@
         }
 
         setActiveTab(tabKey) {
-            const target = tabKey === 'think' ? 'think' : 'original';
+            let target = tabKey === 'think' ? 'think' : 'original';
+            if (tabKey === 'debug' && this._debugEnabled) {
+                target = 'debug';
+            } else if (tabKey === 'debug' && !this._debugEnabled) {
+                target = 'original';
+            }
+            this._activeTab = target;
             Object.keys(this._tabs).forEach((key) => {
                 const isActive = key === target;
                 this._tabs[key].dataset.active = isActive ? 'true' : 'false';
@@ -175,6 +217,8 @@
                     this._originalView.style.display = isActive ? 'flex' : 'none';
                 } else if (key === 'think') {
                     this._thinkView.style.display = isActive ? 'flex' : 'none';
+                } else if (key === 'debug') {
+                    this._debugView.style.display = (isActive && this._debugEnabled) ? 'flex' : 'none';
                 }
             });
             if (this._callbacks.onTabChange) {
@@ -250,12 +294,94 @@
             this._updateThinkButtons();
         }
 
+        setDebugEnabled(enabled) {
+            this._debugEnabled = !!enabled;
+            if (this._tabs.debug) {
+                this._tabs.debug.style.display = this._debugEnabled ? '' : 'none';
+            }
+            if (!this._debugEnabled && this._activeTab === 'debug') {
+                this.setActiveTab('original');
+            } else if (this._debugEnabled && this._activeTab === 'debug') {
+                this._debugView.style.display = 'flex';
+            }
+            this._updateDebugEmptyState();
+        }
+
+        resetDebug() {
+            if (this._debugRequestPre) this._debugRequestPre.textContent = '';
+            if (this._debugResponsePre) this._debugResponsePre.textContent = '';
+            this._updateDebugEmptyState();
+        }
+
+        updateDebug(info) {
+            if (!info || typeof info !== 'object') return;
+            if (!this._debugEnabled) return;
+            const formatSection = (data) => {
+                if (!data) return '';
+                if (typeof data === 'string') return data;
+                try { return JSON.stringify(data, null, 2); } catch (e) { return String(data); }
+            };
+
+            if (info.type === 'request') {
+                const parts = [];
+                if (info.method || info.url) {
+                    parts.push(`${info.method || 'POST'} ${info.url || ''}`.trim());
+                }
+                if (info.headers) {
+                    parts.push('Headers:\n' + formatSection(info.headers));
+                }
+                if (info.body) {
+                    parts.push('Body:\n' + formatSection(info.body));
+                }
+                if (this._debugRequestPre) {
+                    this._debugRequestPre.textContent = parts.join('\n\n').trim();
+                }
+            } else if (info.type === 'response') {
+                const parts = [];
+                if (info.status) {
+                    parts.push(`Status: ${info.status}`);
+                }
+                if (info.headers) {
+                    parts.push('Headers:\n' + formatSection(info.headers));
+                }
+                if (info.body) {
+                    parts.push('Body:\n' + formatSection(info.body));
+                }
+                if (info.think) {
+                    parts.push('Think:\n' + formatSection(info.think));
+                }
+                if (this._debugResponsePre) {
+                    this._debugResponsePre.textContent = parts.join('\n\n').trim();
+                }
+            }
+            this._updateDebugEmptyState();
+        }
+
+        _updateDebugEmptyState() {
+            if (!this._debugEmpty) return;
+            const hasRequest = this._debugRequestPre && this._debugRequestPre.textContent.trim().length > 0;
+            const hasResponse = this._debugResponsePre && this._debugResponsePre.textContent.trim().length > 0;
+            this._debugEmpty.style.display = (hasRequest || hasResponse) ? 'none' : 'block';
+        }
+
         get thinkPre() {
             return this._thinkScroll;
         }
 
         get originalContainer() {
             return this._originalScroll;
+        }
+
+        get debugRequestPre() {
+            return this._debugRequestPre;
+        }
+
+        get debugResponsePre() {
+            return this._debugResponsePre;
+        }
+
+        get debugEnabled() {
+            return !!this._debugEnabled;
         }
 
         get element() {
@@ -265,6 +391,9 @@
         destroy() {
             this._tabs.original.removeEventListener('click', this._onTabClick);
             this._tabs.think.removeEventListener('click', this._onTabClick);
+            if (this._tabs.debug) {
+                this._tabs.debug.removeEventListener('click', this._onTabClick);
+            }
             this._thinkCopyBtn.removeEventListener('click', this._onCopyClick);
             this._thinkDownloadBtn.removeEventListener('click', this._onDownloadClick);
             this._thinkScroll._updateCopyBtn = null;

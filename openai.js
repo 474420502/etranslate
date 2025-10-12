@@ -51,7 +51,12 @@ export function buildOpenAIRequest(settings) {
         "messages": [
             { "role": "user", "content": {{prompt}} }
         ],
-        "stream": {{stream}}
+        "stream": {{stream}},
+        "temperature": {{temperature}},
+        "top_p": {{top_p}},
+        "max_tokens": {{num_predict}},
+        "presence_penalty": {{presence_penalty}},
+        "min_p": {{min_p}}
     }`;
 
     // 使用用户提供的模板，否则使用默认模板
@@ -65,6 +70,13 @@ export function buildOpenAIRequest(settings) {
         '{{messages}}': JSON.stringify([{ role: 'user', content: prompt }]), // 兼容需要 messages 对象的模板
         '{{stream}}': String(stream) // stream 是布尔值，不需要引号
     };
+
+    // also support numeric sampling placeholders if provided in settings
+    if (typeof settings.temperature !== 'undefined') replacements['{{temperature}}'] = JSON.stringify(settings.temperature);
+    if (typeof settings.top_p !== 'undefined') replacements['{{top_p}}'] = JSON.stringify(settings.top_p);
+    if (typeof settings.num_predict !== 'undefined') replacements['{{num_predict}}'] = JSON.stringify(settings.num_predict);
+    if (typeof settings.presence_penalty !== 'undefined') replacements['{{presence_penalty}}'] = JSON.stringify(settings.presence_penalty);
+    if (typeof settings.min_p !== 'undefined') replacements['{{min_p}}'] = JSON.stringify(settings.min_p);
 
     // 执行替换
     for (const placeholder in replacements) {

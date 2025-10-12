@@ -4,6 +4,9 @@
     const storage = window.etr_storage || {};
     const translate = window.etr_translate || {};
     const tooltipParts = window.etr_tooltip_parts || {};
+    const fetchActiveSettingsCached = typeof storage.fetchActiveSettingsCached === 'function'
+        ? storage.fetchActiveSettingsCached
+        : (cb) => cb && cb({});
 
     const HeaderCls = tooltipParts.TooltipHeader || null;
     const LeftPaneCls = tooltipParts.TooltipLeftPane || null;
@@ -420,8 +423,23 @@
         // expose the compact info text element for translate module
         panel._infoRow = infoText;
         panel.thinkPre = thinkScroll;
+        panel._debugPane = leftPaneComponent;
 
-        const translateOpts = { thinkPre: thinkScroll };
+        const translateOpts = { thinkPre: thinkScroll, debugPane: leftPaneComponent, debugEnabled: false };
+        try { leftPaneComponent.setDebugEnabled(false); } catch (e) { }
+        fetchActiveSettingsCached((settings) => {
+            try {
+                const debugEnabled = !!(settings && settings.debugMode);
+                translateOpts.debugEnabled = debugEnabled;
+                panel._debugEnabled = debugEnabled;
+                if (typeof leftPaneComponent.setDebugEnabled === 'function') {
+                    leftPaneComponent.setDebugEnabled(debugEnabled);
+                }
+            } catch (e) {
+                console.warn('初始化调试设置失败:', e);
+            }
+        });
+
         const triggerTranslation = () => {
             if (panel._retryButton) {
                 try {
@@ -429,27 +447,48 @@
                     panel._retryButton.setAttribute('aria-busy', 'true');
                 } catch (e) { }
             }
-            try {
-                if (translate && typeof translate.startTranslation === 'function') {
-                    translate.startTranslation(panel, translateOpts);
-                } else if (window.etr_translate && typeof window.etr_translate.startTranslation === 'function') {
-                    window.etr_translate.startTranslation(panel, translateOpts);
-                } else {
-                    throw new Error('翻译模块不可用');
-                }
-            } catch (err) {
-                console.warn('启动翻译失败:', err);
-                if (statusSpan) {
-                    statusSpan.textContent = '翻译启动失败';
-                    statusSpan.style.color = '#ff8080';
-                }
-                if (panel._retryButton) {
+            const launch = () => {
+                try {
                     try {
-                        panel._retryButton.disabled = false;
-                        panel._retryButton.removeAttribute('aria-busy');
+                        translateOpts.debugEnabled = !!leftPaneComponent.debugEnabled;
+                        panel._debugEnabled = translateOpts.debugEnabled;
                     } catch (e) { }
+                    if (translate && typeof translate.startTranslation === 'function') {
+                        translate.startTranslation(panel, translateOpts);
+                    } else if (window.etr_translate && typeof window.etr_translate.startTranslation === 'function') {
+                        window.etr_translate.startTranslation(panel, translateOpts);
+                    } else {
+                        throw new Error('翻译模块不可用');
+                    }
+                } catch (err) {
+                    console.warn('启动翻译失败:', err);
+                    if (statusSpan) {
+                        statusSpan.textContent = '翻译启动失败';
+                        statusSpan.style.color = '#ff8080';
+                    }
+                    if (panel._retryButton) {
+                        try {
+                            panel._retryButton.disabled = false;
+                            panel._retryButton.removeAttribute('aria-busy');
+                        } catch (e) { }
+                    }
                 }
-            }
+            };
+
+            fetchActiveSettingsCached((settings) => {
+                try {
+                    const debugEnabled = !!(settings && settings.debugMode);
+                    translateOpts.debugEnabled = debugEnabled;
+                    panel._debugEnabled = debugEnabled;
+                    if (typeof leftPaneComponent.setDebugEnabled === 'function') {
+                        leftPaneComponent.setDebugEnabled(debugEnabled);
+                    }
+                } catch (e) {
+                    console.warn('刷新调试设置失败:', e);
+                } finally {
+                    launch();
+                }
+            });
         };
 
         panel._retryButton = rightPaneComponent.retryButton || null;
