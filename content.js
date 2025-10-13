@@ -676,6 +676,31 @@ if (typeof chrome !== 'undefined' && chrome && chrome.runtime && chrome.runtime.
                 }
                 return;
             }
+
+            if (msg.action === 'etr_show_tooltip') {
+                if (currentPanel) {
+                    // 如果已经有tooltip，确保它可见
+                    ensureUIVisible();
+                    if (typeof sendResponse === 'function') {
+                        sendResponse({ ok: true });
+                    }
+                } else if (lastSelectionText) {
+                    // 如果没有tooltip但有上次选中的文本，创建一个新的
+                    const anchor = lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number'
+                        ? { pageX: lastMouse.x, pageY: lastMouse.y }
+                        : null;
+                    createTooltip(lastSelectionText, anchor, true);
+                    if (typeof sendResponse === 'function') {
+                        sendResponse({ ok: true });
+                    }
+                } else {
+                    // 没有可显示的内容
+                    if (typeof sendResponse === 'function') {
+                        sendResponse({ ok: false, error: 'no-content' });
+                    }
+                }
+                return;
+            }
         } catch (e) {
             // ignore
         }

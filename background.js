@@ -569,6 +569,7 @@ chrome.runtime.onInstalled.addListener(() => {
         chrome.contextMenus.create({ id: 'etr_translate_selection', title: '翻译 选中内容', contexts: ['selection'] });
         chrome.contextMenus.create({ id: 'etr_copy_translation', title: '复制 翻译文本', contexts: ['selection'] });
         chrome.contextMenus.create({ id: 'etr_copy_original', title: '复制 原文（选中文本）', contexts: ['selection'] });
+        chrome.contextMenus.create({ id: 'etr_show_tooltip', title: '显示 划词翻译tooltips', contexts: ['page'] });
     } catch (e) {
         console.warn('创建上下文菜单失败:', e);
     }
@@ -593,6 +594,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
         });
     } else if (info.menuItemId === 'etr_copy_original') {
         chrome.tabs.sendMessage(tab.id, { action: 'etr_copy', type: 'original' }, (resp) => {
+            // ignore response
+        });
+    } else if (info.menuItemId === 'etr_show_tooltip') {
+        chrome.tabs.sendMessage(tab.id, { action: 'etr_show_tooltip' }, (resp) => {
             // ignore response
         });
     }
