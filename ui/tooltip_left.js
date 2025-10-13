@@ -58,21 +58,17 @@
             this._chatView.className = 'etr-chat';
             this._chatView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:8px; gap:10px;';
             const chatHeader = document.createElement('div');
-            chatHeader.textContent = 'Chat';
-            chatHeader.style.cssText = 'font-size:13px; color:rgba(220,220,230,0.9);';
+            chatHeader.textContent = 'Chat - 输入要发送的内容';
+            chatHeader.style.cssText = 'font-size:12px; color:rgba(220,220,230,0.85); margin-bottom:4px;';
 
             const chatForm = document.createElement('div');
             chatForm.style.cssText = 'display:flex; flex-direction:column; flex:1 1 auto; min-height:0; gap:8px;';
 
-            const userGroup = document.createElement('label');
-            userGroup.style.cssText = 'display:flex; flex-direction:column; gap:4px; font-size:12px; color:rgba(220,220,230,0.85); flex:1 1 auto; min-height:0;';
-            userGroup.textContent = '输入要发送的内容';
             this._chatUserInput = document.createElement('textarea');
             this._chatUserInput.placeholder = '直接输入文本即可，无需 JSON。';
             this._chatUserInput.style.cssText = 'flex:1 1 auto; width:100%; min-height:0; resize:none; font-size:13px; padding:10px; background:rgba(0,0,0,0.06); color:#e6e9f0; border:1px solid rgba(255,255,255,0.06); border-radius:10px;';
-            userGroup.appendChild(this._chatUserInput);
 
-            chatForm.appendChild(userGroup);
+            chatForm.appendChild(this._chatUserInput);
 
             const chatBtnRow = document.createElement('div');
             chatBtnRow.style.cssText = 'display:flex; width:100%;';
@@ -91,7 +87,7 @@
             this._thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:4px 8px 12px;';
 
             this._thinkToolbar = document.createElement('div');
-            this._thinkToolbar.style.cssText = 'display:flex; gap:4px; align-items:center; justify-content:flex-start; padding:2px 0 4px;';
+            this._thinkToolbar.style.cssText = 'display:flex; gap:6px; align-items:center; justify-content:flex-start; padding:2px 0 4px;';
 
             this._thinkCopyBtn = this._createToolbarBtn('复制');
             this._thinkDownloadBtn = this._createToolbarBtn('下载日志');
