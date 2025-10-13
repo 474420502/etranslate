@@ -49,6 +49,7 @@
 
     let savedPanelSize = { width: 720, height: 480 };
     let savedPanelPos = null;
+    let savedPanelScroll = { result: 0, think: 0 };
     let savedLeftWidth = null;
     let savedLeftCollapsed = false;
     let isAutoTranslateEnabled = false;
@@ -66,8 +67,13 @@
 
         // leftPaneCollapsed should be stored locally only (do not sync)
         try {
-            storageGet('local', ['leftPaneCollapsed'], (localRes) => {
+            storageGet('local', ['leftPaneCollapsed', 'panelScroll'], (localRes) => {
                 try { savedLeftCollapsed = !!(localRes && localRes.leftPaneCollapsed); } catch (e) { savedLeftCollapsed = false; }
+                try {
+                    if (localRes && localRes.panelScroll && (typeof localRes.panelScroll.result === 'number' || typeof localRes.panelScroll.think === 'number')) {
+                        savedPanelScroll = { ...savedPanelScroll, ...localRes.panelScroll };
+                    }
+                } catch (e) { }
             });
         } catch (e) {
             // fallback: attempt to read from sync if local fails
@@ -94,6 +100,10 @@
     const persistLeftCollapsed = debounce((val) => {
         try { storageSet('local', { leftPaneCollapsed: !!val }); } catch (err) { try { storageSetFallback({ leftPaneCollapsed: !!val }); } catch (ee) { } }
     }, 200);
+
+    const persistPanelScroll = debounce((scroll) => {
+        try { storageSet('local', { panelScroll: scroll }); } catch (err) { try { storageSetFallback({ panelScroll: scroll }); } catch (ee) { } }
+    }, 180);
 
     function injectStyles() {
         const styleId = 'etr-tooltip-modern-styles';
@@ -435,6 +445,15 @@
         requestAnimationFrame(() => {
             placePanel();
             panel.classList.add('etr-visible');
+            // Restore scroll positions
+            try {
+                if (typeof savedPanelScroll.result === 'number') {
+                    resultBlock.scrollTop = Math.max(0, savedPanelScroll.result);
+                }
+                if (thinkScroll && typeof savedPanelScroll.think === 'number') {
+                    thinkScroll.scrollTop = Math.max(0, savedPanelScroll.think);
+                }
+            } catch (e) { }
         });
 
         attachOutsideDismiss(panel, () => { if (onClose) onClose(); else _removePanelImpl(); });
@@ -452,7 +471,7 @@
         panel.thinkPre = thinkScroll;
         panel._debugPane = leftPaneComponent;
 
-        const translateOpts = { thinkPre: thinkScroll, debugPane: leftPaneComponent, debugEnabled: false };
+    const translateOpts = { thinkPre: thinkScroll, debugPane: leftPaneComponent, debugEnabled: false };
         try { leftPaneComponent.setDebugEnabled(false); } catch (e) { }
         fetchActiveSettingsCached((settings) => {
             try {
@@ -518,7 +537,7 @@
             });
         };
 
-    panel._retryButton = rightPaneComponent.retryButton || null;
+        panel._retryButton = rightPaneComponent.retryButton || null;
         if (typeof rightPaneComponent.setRetryHandler === 'function') {
             rightPaneComponent.setRetryHandler(() => {
                 if (panel.isTranslating) return;
@@ -527,6 +546,51 @@
         } else if (panel._retryButton) {
             panel._retryButton.disabled = false;
         }
+
+        // Persist scroll on change
+        try {
+            resultBlock.addEventListener('scroll', () => {
+                savedPanelScroll.result = resultBlock.scrollTop || 0;
+                persistPanelScroll({ ...savedPanelScroll });
+            }, { passive: true });
+            if (thinkScroll) {
+                thinkScroll.addEventListener('scroll', () => {
+                    savedPanelScroll.think = thinkScroll.scrollTop || 0;
+                    persistPanelScroll({ ...savedPanelScroll });
+                }, { passive: true });
+            }
+        } catch (e) { }
+
+        // Load translation history (best effort) and render selector if supported by right pane
+        try {
+            storageGet('local', ['translationHistory'], (res) => {
+                try {
+                    const hist = (res && Array.isArray(res.translationHistory)) ? res.translationHistory : (window.etr_translationHistory || []);
+                    if (!Array.isArray(window.etr_translationHistory)) window.etr_translationHistory = hist.slice();
+                    if (typeof rightPaneComponent.setHistory === 'function') {
+                        rightPaneComponent.setHistory(hist);
+                        const sel = rightPaneComponent.historySelect;
+                        if (sel) {
+                            sel.addEventListener('change', () => {
+                                const idx = parseInt(sel.value, 10);
+                                const item = hist[idx];
+                                if (!item) return;
+                                try { panel.dataset.selectedText = item.selectedText || ''; } catch (e) { }
+                                if (leftPaneComponent && typeof leftPaneComponent.setOriginalText === 'function') {
+                                    try { leftPaneComponent.setOriginalText(item.selectedText || ''); } catch (e) { }
+                                }
+                                resultBlock.textContent = item.final || '';
+                                if (thinkScroll) thinkScroll.textContent = item.think || '';
+                                if (statusSpan) {
+                                    statusSpan.textContent = '已恢复 · ' + (new Date(item.time)).toLocaleString();
+                                    statusSpan.style.color = '#188038';
+                                }
+                            });
+                        }
+                    }
+                } catch (e) { }
+            });
+        } catch (e) { }
 
         // If caller requested restore-only (from context menu), populate UI from last translation and skip re-translation
         try {

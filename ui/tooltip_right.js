@@ -53,6 +53,17 @@
             this._infoRow.appendChild(this._retryBtn);
 
             this._rightPane.appendChild(this._infoRow);
+            // History selector (optional)
+            this._historyWrap = document.createElement('div');
+            this._historyWrap.style.cssText = 'display:flex; align-items:center; gap:6px; padding:0 8px 4px;';
+            const histLabel = document.createElement('span');
+            histLabel.style.cssText = 'font-size:11px; color:rgba(240,240,240,0.72);';
+            histLabel.textContent = '历史:';
+            this._historySelect = document.createElement('select');
+            this._historySelect.style.cssText = 'flex:0 0 auto; max-width:60%; font-size:12px; padding:2px 6px; background:rgba(0,0,0,0.12); color:#fff; border:1px solid rgba(255,255,255,0.12); border-radius:6px;';
+            this._historyWrap.appendChild(histLabel);
+            this._historyWrap.appendChild(this._historySelect);
+            this._rightPane.appendChild(this._historyWrap);
             this._rightPane.appendChild(this._resultBlock);
 
             this._bindEvents();
@@ -111,6 +122,36 @@
 
         get resultBlock() {
             return this._resultBlock;
+        }
+
+        get historySelect() {
+            return this._historySelect;
+        }
+
+        setHistory(items) {
+            try {
+                const list = Array.isArray(items) ? items : [];
+                // Clear
+                while (this._historySelect.firstChild) this._historySelect.removeChild(this._historySelect.firstChild);
+                if (list.length === 0) {
+                    const opt = document.createElement('option');
+                    opt.value = '-1';
+                    opt.textContent = '无';
+                    this._historySelect.appendChild(opt);
+                    this._historyWrap.style.display = 'none';
+                    return;
+                }
+                this._historyWrap.style.display = '';
+                list.forEach((it, idx) => {
+                    const opt = document.createElement('option');
+                    opt.value = String(idx);
+                    const date = it && it.time ? new Date(it.time) : null;
+                    const label = (date ? date.toLocaleTimeString() : `#${idx+1}`) + ' · ' + (it.selectedText ? String(it.selectedText).slice(0, 20) : '');
+                    opt.textContent = label;
+                    this._historySelect.appendChild(opt);
+                });
+                this._historySelect.value = '0';
+            } catch (e) { /* ignore */ }
         }
 
         get collapseButton() {
