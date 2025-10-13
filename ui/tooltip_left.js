@@ -100,7 +100,7 @@
             this._thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:4px 8px 12px;';
 
             this._thinkToolbar = document.createElement('div');
-            this._thinkToolbar.style.cssText = 'display:flex; gap:6px; align-items:center; justify-content:flex-start; padding:2px 0 4px;';
+            this._thinkToolbar.style.cssText = 'display:flex; gap:4px; align-items:center; justify-content:flex-start; padding:4px 0 4px;';
 
             this._thinkCopyBtn = this._createToolbarBtn('复制');
             this._thinkDownloadBtn = this._createToolbarBtn('下载日志');
