@@ -378,15 +378,16 @@
                 try {
                     if (!Array.isArray(window.etr_translationHistory)) window.etr_translationHistory = [];
                     window.etr_translationHistory.unshift(last);
-                    if (window.etr_translationHistory.length > 20) window.etr_translationHistory.length = 20;
+                    if (window.etr_translationHistory.length > 10) window.etr_translationHistory.length = 10;
                 } catch (e) { /* ignore */ }
                 // Persist to local storage so it survives reloads
                 try {
                     const storage = window.etr_storage || {};
-                    const storageSet = storage.storageSet || function (_area, _obj, cb){ cb && cb(); };
-                    const storageSetFallback = (storage && storage.storageSetFallback) || function (_obj, cb){ cb && cb(); };
-                    try { storageSet('local', { translationHistory: window.etr_translationHistory.slice(0) }, () => {}); }
-                    catch (err) { try { storageSetFallback({ translationHistory: window.etr_translationHistory.slice(0) }, () => {}); } catch (ee) { } }
+                    const storageSet = storage.storageSet || function (_area, _obj, cb) { cb && cb(); };
+                    const storageSetFallback = (storage && storage.storageSetFallback) || function (_obj, cb) { cb && cb(); };
+                    const toSave = Array.isArray(window.etr_translationHistory) ? window.etr_translationHistory.slice(0, 10) : [];
+                    try { storageSet('local', { translationHistory: toSave }, () => { }); }
+                    catch (err) { try { storageSetFallback({ translationHistory: toSave }, () => { }); } catch (ee) { } }
                 } catch (e) { /* ignore */ }
             } catch (e) { /* ignore persistence errors */ }
 

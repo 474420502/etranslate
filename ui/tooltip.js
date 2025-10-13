@@ -181,6 +181,7 @@
         injectStyles();
 
         const onClose = (typeof options.onClose === 'function') ? options.onClose : null;
+        const preferAnchor = !!(options && options.preferAnchor);
 
         const panel = document.createElement('div');
         panel.id = 'etranslate-panel';
@@ -300,7 +301,8 @@
             leftPaneComponent.applyWidth(savedLeftWidth);
             leftPaneComponent.rememberWidth(savedLeftWidth);
         }
-        function setCollapsedState(collapsed) {
+        function setCollapsedState(collapsed, opts = {}) {
+            const suppressFocus = !!(opts && opts.suppressFocus);
             const nextState = !!collapsed;
             const previous = panel._leftCollapsed;
             panel._leftCollapsed = nextState;
@@ -325,7 +327,7 @@
                     leftPaneComponent.rememberWidth(lastLeftWidth);
                 } catch (e) { }
                 leftPaneComponent.setCollapsed(true);
-                try { collapseInlineBtn.focus(); } catch (e) { }
+                try { if (collapseInlineBtn && typeof collapseInlineBtn.focus === 'function') collapseInlineBtn.focus({ preventScroll: true }); } catch (e) { try { collapseInlineBtn && collapseInlineBtn.focus && collapseInlineBtn.focus(); } catch (ee) { } }
             } else {
                 const restoreWidth = (lastLeftWidth && lastLeftWidth > 200)
                     ? lastLeftWidth
@@ -337,7 +339,10 @@
                     leftPaneComponent.clearWidth();
                 }
                 leftPaneComponent.setCollapsed(false, { preserveWidth: true });
-                leftPaneComponent.focusFirstInteractive();
+                if (!suppressFocus && previous === true && typeof leftPaneComponent.focusFirstInteractive === 'function') {
+                    // Only autofocus when user actively expanded from a collapsed state; avoid on initial open to prevent page scroll jumps
+                    try { leftPaneComponent.focusFirstInteractive(); } catch (e) { }
+                }
             }
             persistLeftCollapsed(panel._leftCollapsed);
         }
@@ -345,10 +350,10 @@
         // apply saved collapsed state (if any) - read from local storage and apply when available
         try {
             storageGet('local', ['leftPaneCollapsed'], (localRes) => {
-                try { setCollapsedState(!!(localRes && localRes.leftPaneCollapsed)); } catch (e) { try { setCollapsedState(!!savedLeftCollapsed); } catch (ee) { } }
+                try { setCollapsedState(!!(localRes && localRes.leftPaneCollapsed), { suppressFocus: true }); } catch (e) { try { setCollapsedState(!!savedLeftCollapsed, { suppressFocus: true }); } catch (ee) { } }
             });
         } catch (e) {
-            try { setCollapsedState(!!savedLeftCollapsed); } catch (ee) { }
+            try { setCollapsedState(!!savedLeftCollapsed, { suppressFocus: true }); } catch (ee) { }
         }
 
         // Panel dragging
@@ -422,7 +427,7 @@
             const width = panel.getBoundingClientRect().width;
             const height = panel.getBoundingClientRect().height;
 
-            if (savedPanelPos && typeof savedPanelPos.left === 'number' && typeof savedPanelPos.top === 'number') {
+            if (!preferAnchor && savedPanelPos && typeof savedPanelPos.left === 'number' && typeof savedPanelPos.top === 'number') {
                 left = savedPanelPos.left;
                 top = savedPanelPos.top;
             } else if (position && (typeof position.pageX === 'number' || typeof position.pageY === 'number')) {
@@ -442,18 +447,13 @@
             persistPanelPos({ left: clamped.left, top: clamped.top });
         };
 
+        const isRestoreOnlyOpen = !!(options && options.restoreOnly);
         requestAnimationFrame(() => {
             placePanel();
             panel.classList.add('etr-visible');
-            // Restore scroll positions
-            try {
-                if (typeof savedPanelScroll.result === 'number') {
-                    resultBlock.scrollTop = Math.max(0, savedPanelScroll.result);
-                }
-                if (thinkScroll && typeof savedPanelScroll.think === 'number') {
-                    thinkScroll.scrollTop = Math.max(0, savedPanelScroll.think);
-                }
-            } catch (e) { }
+            // Always start at top to avoid page jump to bottom
+            try { resultBlock.scrollTop = 0; } catch (e) { }
+            try { if (thinkScroll) thinkScroll.scrollTop = 0; } catch (e) { }
         });
 
         attachOutsideDismiss(panel, () => { if (onClose) onClose(); else _removePanelImpl(); });
@@ -463,6 +463,8 @@
             try { storageSet('sync', { isAutoTranslateEnabled }); } catch (err) { try { storageSetFallback({ isAutoTranslateEnabled }); } catch (ee) { } }
         });
 
+        // no 'callApiOnOpen' setting anymore
+
         // Connect to translation module
         panel.resultBlock = resultBlock;
         panel.statusSpan = statusSpan;
@@ -471,7 +473,7 @@
         panel.thinkPre = thinkScroll;
         panel._debugPane = leftPaneComponent;
 
-    const translateOpts = { thinkPre: thinkScroll, debugPane: leftPaneComponent, debugEnabled: false };
+        const translateOpts = { thinkPre: thinkScroll, debugPane: leftPaneComponent, debugEnabled: false };
         try { leftPaneComponent.setDebugEnabled(false); } catch (e) { }
         fetchActiveSettingsCached((settings) => {
             try {
@@ -565,7 +567,8 @@
         try {
             storageGet('local', ['translationHistory'], (res) => {
                 try {
-                    const hist = (res && Array.isArray(res.translationHistory)) ? res.translationHistory : (window.etr_translationHistory || []);
+                    const histRaw = (res && Array.isArray(res.translationHistory)) ? res.translationHistory : (window.etr_translationHistory || []);
+                    const hist = Array.isArray(histRaw) ? histRaw.slice(0, 10) : [];
                     if (!Array.isArray(window.etr_translationHistory)) window.etr_translationHistory = hist.slice();
                     if (typeof rightPaneComponent.setHistory === 'function') {
                         rightPaneComponent.setHistory(hist);
@@ -581,6 +584,10 @@
                                 }
                                 resultBlock.textContent = item.final || '';
                                 if (thinkScroll) thinkScroll.textContent = item.think || '';
+                                // reset scroll positions when switching history entry
+                                try { resultBlock.scrollTop = 0; } catch (e) { }
+                                try { if (thinkScroll) thinkScroll.scrollTop = 0; } catch (e) { }
+                                try { if (panel.thinkPre && panel.thinkPre._updateCopyBtn) panel.thinkPre._updateCopyBtn(); } catch (e) { }
                                 if (statusSpan) {
                                     statusSpan.textContent = '已恢复 · ' + (new Date(item.time)).toLocaleString();
                                     statusSpan.style.color = '#188038';
@@ -592,7 +599,7 @@
             });
         } catch (e) { }
 
-        // If caller requested restore-only (from context menu), populate UI from last translation and skip re-translation
+        // If caller requested restore-only (from context menu or option), populate UI from last translation and skip re-translation
         try {
             const restoreOnly = !!(options && options.restoreOnly);
             if (restoreOnly) {
@@ -607,6 +614,9 @@
                             statusSpan.textContent = '已恢复 · ' + (new Date(last.time)).toLocaleString();
                             statusSpan.style.color = '#188038';
                         }
+                        // Reset scroll to top on restore-only open
+                        try { resultBlock.scrollTop = 0; } catch (e) { }
+                        try { if (thinkScroll) thinkScroll.scrollTop = 0; } catch (e) { }
                     } else {
                         // No in-memory last translation: if history exists, show the first item
                         const hist = (window && Array.isArray(window.etr_translationHistory)) ? window.etr_translationHistory : null;
@@ -619,6 +629,20 @@
                                 statusSpan.textContent = '已恢复 · ' + (new Date(first.time)).toLocaleString();
                                 statusSpan.style.color = '#188038';
                             }
+                            // Reset scroll to top on restore-only open
+                            try { resultBlock.scrollTop = 0; } catch (e) { }
+                            try { if (thinkScroll) thinkScroll.scrollTop = 0; } catch (e) { }
+                        } else {
+                            // No history available either: show friendly empty-state
+                            if (resultBlock) resultBlock.textContent = '暂无历史翻译内容\n\n选择文本后点击“重新翻译”或在左侧输入后发送。';
+                            try { if (panel.thinkPre) panel.thinkPre.textContent = ''; } catch (ee) { }
+                            try { if (panel.thinkPre && panel.thinkPre._updateCopyBtn) panel.thinkPre._updateCopyBtn(); } catch (ee) { }
+                            if (statusSpan) {
+                                statusSpan.textContent = '仅恢复 · 无历史';
+                                statusSpan.style.color = '#aeb7c6';
+                            }
+                            try { resultBlock.scrollTop = 0; } catch (e) { }
+                            try { if (thinkScroll) thinkScroll.scrollTop = 0; } catch (e) { }
                         }
                     }
                 } catch (e) { /* ignore restore errors */ }

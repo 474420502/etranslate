@@ -22,7 +22,6 @@
 
             this._autoLabel.appendChild(this._autoCheckbox);
             this._autoLabel.appendChild(this._autoLabelText);
-
             this._footer.appendChild(this._statusSpan);
             this._footer.appendChild(this._autoLabel);
         }

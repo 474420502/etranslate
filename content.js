@@ -251,7 +251,7 @@ function openTooltip(selectedText, position, options = {}) {
     if (!selectedText || typeof selectedText !== 'string') return null;
     if (!window.etr_ui) return null;
 
-    const { expandIcon = true } = options || {};
+    const { expandIcon = true, restoreOnly = false } = options || {};
     const createFn = (window.etr_ui && typeof window.etr_ui.createTooltip === 'function')
         ? window.etr_ui.createTooltip
         : (window.etr_ui && typeof window.etr_ui.createPanel === 'function')
@@ -276,7 +276,9 @@ function openTooltip(selectedText, position, options = {}) {
     }
 
     const panel = createFn(selectedText, anchor, {
-        onClose: () => dismissUI({ clearSelection: false })
+        onClose: () => dismissUI({ clearSelection: false }),
+        restoreOnly: !!restoreOnly,
+        preferAnchor: !!options.preferAnchor
     });
 
     if (!panel) {
@@ -326,7 +328,7 @@ function showIcon(selectedText, position, { autoExpand } = {}) {
 
     const handleIconClick = () => {
         if (currentPanel) return;
-        const panel = openTooltip(selectedText, position, { expandIcon: true });
+        const panel = openTooltip(selectedText, position, { expandIcon: true, preferAnchor: true });
         if (!panel && currentIcon && typeof currentIcon.setExpanded === 'function') {
             currentIcon.setExpanded(false);
         } else if (panel && currentIcon) {
@@ -345,8 +347,16 @@ function showIcon(selectedText, position, { autoExpand } = {}) {
     }
 }
 
-function createTooltip(selectedText, position, forceExpand = false) {
+function createTooltip(selectedText, position, options = {}) {
     if (!selectedText || typeof selectedText !== 'string') return null;
+
+    // Back-compat: allow boolean as third arg for forceExpand
+    let opts = {};
+    if (typeof options === 'boolean') {
+        opts.forceExpand = options;
+    } else if (options && typeof options === 'object') {
+        opts = { ...options };
+    }
 
     let anchor = position;
     if (!anchor || typeof anchor.pageX !== 'number' || typeof anchor.pageY !== 'number') {
@@ -364,6 +374,19 @@ function createTooltip(selectedText, position, forceExpand = false) {
         anchor = { pageX: sx + (width || window.innerWidth || 0) / 2, pageY: sy + (height || window.innerHeight || 0) / 3 };
     }
 
+    // If restore-only, open panel directly without icon animation and without triggering translation
+    if (opts.restoreOnly) {
+        if (!window.etr_ui || typeof window.etr_ui.createTooltip !== 'function') return null;
+        const panel = window.etr_ui.createTooltip(selectedText, anchor, { restoreOnly: true, preferAnchor: true, onClose: () => dismissUI({ clearSelection: false }) });
+        if (panel) {
+            currentPanel = panel;
+            if (currentIcon) { try { currentIcon.destroy(); } catch (e) { } currentIcon = null; currentIconMeta = null; }
+            try { ensureUIVisible(); } catch (e) { }
+        }
+        return currentPanel;
+    }
+
+    const forceExpand = !!opts.forceExpand;
     showIcon(selectedText, anchor, { autoExpand: forceExpand });
     ensureUIVisible();
     return currentPanel;
