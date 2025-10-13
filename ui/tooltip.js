@@ -149,6 +149,26 @@
             #etranslate-panel .etr-original::-webkit-scrollbar, #etranslate-panel .etr-think::-webkit-scrollbar { width: 8px; }
             #etranslate-panel .etr-original::-webkit-scrollbar-thumb, #etranslate-panel .etr-think::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 8px; }
             #etranslate-panel button[disabled] { opacity: 0.5; cursor: not-allowed; }
+
+            /* Style selects to match dark panel theme (history dropdown) */
+            #etranslate-panel select {
+                background: rgba(255,255,255,0.04) !important;
+                color: #ffffff !important;
+                border: 1px solid rgba(255,255,255,0.12) !important;
+                padding: 2px 6px !important;
+                border-radius: 6px !important;
+                -webkit-appearance: none !important;
+                appearance: none !important;
+            }
+            #etranslate-panel select option {
+                background: rgba(20,24,28,0.98) !important;
+                color: #e6e9f0 !important;
+            }
+            #etranslate-panel select option:checked,
+            #etranslate-panel select option[selected] {
+                background: rgba(255,255,255,0.08) !important;
+                color: #ffffff !important;
+            }
             @keyframes etr-spin { from { transform: translateY(-50%) rotate(0deg); } to { transform: translateY(-50%) rotate(360deg); } }
         `;
         document.head.appendChild(style);
