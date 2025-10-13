@@ -106,7 +106,7 @@
             #etranslate-panel .etr-tab-btn { border: none; background: transparent; color: rgba(240,240,240,0.82); font-size: 11px; padding: 6px 10px; cursor: pointer; border-radius: 6px; transition: background 0.18s ease, color 0.18s ease; }
             #etranslate-panel .etr-tab-btn[data-active="true"] { background: rgba(255,255,255,0.12); color: #fff; }
             #etranslate-panel .etr-tab-btn:hover { background: rgba(255,255,255,0.08); }
-            #etranslate-panel .etr-inline-bar { display:flex; align-items:center; gap:6px; padding:4px 8px; margin:0 -8px 10px -8px; border-bottom:1px solid rgba(255,255,255,0.06); flex-shrink:0; }
+            #etranslate-panel .etr-inline-bar { display:flex; align-items:center; gap:6px; padding:4px 8px; margin:0 -2px 4px -2px; border-bottom:1px solid rgba(255,255,255,0.06); flex-shrink:0; }
             #etranslate-panel .etr-splitter { position: relative; }
             #etranslate-panel .etr-splitter::after { content: ''; position: absolute; inset: 18px 2px; border-radius: 2px; background: rgba(255,255,255,0.18); opacity: 0; transition: opacity 0.18s ease; }
             #etranslate-panel .etr-splitter:hover::after { opacity: 1; }

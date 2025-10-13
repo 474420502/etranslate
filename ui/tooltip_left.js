@@ -97,10 +97,10 @@
 
             this._thinkView = document.createElement('div');
             this._thinkView.className = 'etr-think';
-            this._thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:4px 8px 12px;';
+            this._thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:2px 2px 2px;';
 
             this._thinkToolbar = document.createElement('div');
-            this._thinkToolbar.style.cssText = 'display:flex; gap:4px; align-items:center; justify-content:flex-start; padding:4px 0 4px;';
+            this._thinkToolbar.style.cssText = 'display:flex; gap:2px; align-items:center; justify-content:flex-start; padding:2px 0 2px;';
 
             this._thinkCopyBtn = this._createToolbarBtn('复制');
             this._thinkDownloadBtn = this._createToolbarBtn('下载日志');
@@ -109,7 +109,7 @@
             this._thinkToolbar.appendChild(this._thinkDownloadBtn);
 
             this._thinkScroll = document.createElement('pre');
-            this._thinkScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; margin:0; padding:8px 4px 10px; white-space:pre-wrap; word-break:break-word; font-size:13px; line-height:1.65; color:#d4d9e5; background:rgba(0,0,0,0.08); border-radius:8px;';
+            this._thinkScroll.style.cssText = 'flex:1 1 auto; overflow-y:auto; margin:0; padding:4px 4px 4px; white-space:pre-wrap; word-break:break-word; font-size:13px; line-height:1.65; color:#d4d9e5; background:rgba(0,0,0,0.08); border-radius:8px;';
             this._thinkScroll.textContent = '';
 
             this._thinkView.appendChild(this._thinkToolbar);
@@ -135,7 +135,7 @@
                 label.style.cssText = 'font-size:11px; text-transform:uppercase; letter-spacing:0.05em; color:rgba(255,255,255,0.68);';
                 label.textContent = labelText;
                 const pre = document.createElement('pre');
-                pre.style.cssText = 'margin:0; padding:8px; border-radius:6px; background:rgba(0,0,0,0.12); color:#e6e9f0; font-family:Menlo,Consolas,monospace; font-size:12px; line-height:1.55; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow:auto;';
+                pre.style.cssText = 'margin:0; padding:4px; border-radius:6px; background:rgba(0,0,0,0.12); color:#e6e9f0; font-family:Menlo,Consolas,monospace; font-size:12px; line-height:1.55; white-space:pre-wrap; word-break:break-word; max-height:160px; overflow:auto;';
                 container.appendChild(label);
                 container.appendChild(pre);
                 this._debugView.appendChild(container);
