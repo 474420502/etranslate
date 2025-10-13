@@ -3,13 +3,43 @@
     // bind storage and utils (they should be injected earlier)
     const storage = window.etr_storage || {};
     const utils = window.etr_utils || {};
+    const fixed = window.etr_fixed || {};
 
     // safe references with fallbacks
     const fetchActiveSettingsCached = storage.fetchActiveSettingsCached || function (cb) { if (cb) cb({}); };
 
     const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
+    // Reasoning model hints (copied from fixed.js)
+    const REASONING_MODEL_HINTS = [
+        'deepseek-r1',
+        'deepseek-r0',
+        'deepseek-reasoner',
+        'o1',
+        'o3',
+        'o4',
+        'reason',
+        'think',
+        'qwen3',
+        'qwen2.5',
+        'qwen-long',
+        'qwen-plus',
+        'claude-3.7-sonnet-thinking',
+        'claude-3.7-haiku-thinking',
+        'claude-3.6-sonnet-thinking',
+        'gemini-1.5-pro-exp',
+        'gemini-1.5-flash-thinking',
+        'gemini-2.0-flash-thinking'
+    ];
+
+    const isReasoningModel = (modelName) => {
+        if (!modelName) return false;
+        const lowered = String(modelName).toLowerCase();
+        return REASONING_MODEL_HINTS.some((hint) => lowered.includes(hint));
+    };
+
     async function translateText(text, onPartial, onDebug, options = {}) {
+        console.log('[etranslate] translateText开始执行, 文本长度:', text.length);
         return new Promise((resolve, reject) => {
             fetchActiveSettingsCached((settings) => {
                 let port = null;
@@ -46,9 +76,13 @@
                         if (msg.partial || msg.cumulative) {
                             const cumulative = msg.cumulative || msg.partial || '';
                             latestCumulative = cumulative;
+                            if (msg.think !== undefined && msg.think !== null) {
+                                // Received translation + thinking message
+                            }
                             try { onPartial(cumulative, msg.partial || '', msg.think || null); } catch (callbackErr) { console.warn('处理翻译增量时出错:', callbackErr); }
                         }
                         if (msg.think !== undefined && msg.partial === undefined && msg.cumulative === undefined) {
+                            // Received pure thinking message
                             try { onPartial(latestCumulative, '', msg.think); } catch (err) { console.warn('处理思考增量时出错:', err); }
                         }
                         if (msg.done) {
@@ -85,8 +119,11 @@
                 if (active.requestTemplate) payload.requestTemplate = active.requestTemplate;
                 if (active.extraHeaders) payload.extraHeaders = active.extraHeaders;
                 const thinkingFlag = !!(active.enable_thinking || active.think || settings?.enable_thinking || settings?.think);
-                if (thinkingFlag) {
-                    payload.enable_thinking = thinkingFlag;
+                // 移除模型名称检查，改为动态检测是否有think内容输出
+                const finalThinkingFlag = thinkingFlag; // 只要用户启用了思考，就发送enable_thinking参数
+                // User enabled thinking
+                if (finalThinkingFlag) {
+                    payload.enable_thinking = finalThinkingFlag;
                 }
                 const debugModeOverride = (options && options.debugMode !== undefined) ? !!options.debugMode : undefined;
                 if (debugModeOverride !== undefined) {
@@ -106,6 +143,7 @@
 
     // startTranslation orchestration kept here so UI can call it
     async function startTranslation(tooltip, opts = {}) {
+        console.log('[etranslate] startTranslation开始执行');
         const statusSpan = tooltip.statusSpan;
         const resultBlock = tooltip.resultBlock;
         const selectedText = tooltip.dataset.selectedText || '';
@@ -205,7 +243,14 @@
             );
 
             const scheduleThinkRender = () => scheduleUpdate(
-                () => { if (thinkPre) thinkPre.textContent = thinkPartialBuffer || ''; },
+                () => {
+                    if (thinkPre) {
+                        // Setting thinkPre content
+                        thinkPre.textContent = thinkPartialBuffer || '';
+                    } else {
+                        console.warn('[etranslate] thinkPre不存在，无法显示think内容');
+                    }
+                },
                 { value: thinkRafScheduled }
             );
 
@@ -245,6 +290,7 @@
                 scheduleRender();
 
                 if (typeof think === 'string') {
+                    // Processing think content
                     currentThinkText = think;
                     thinkPartialBuffer = think || '';
                     scheduleThinkRender();

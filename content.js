@@ -374,6 +374,7 @@ function translateText(text, onPartial) {
 
 // 启动一次翻译（可由创建 tooltip 后立刻调用，或由按钮触发）
 async function startTranslation(tooltip, opts = {}) {
+    console.log('[etranslate] content.js startTranslation被调用');
     try {
         if (window.etr_translate && typeof window.etr_translate.startTranslation === 'function') {
             return window.etr_translate.startTranslation(tooltip, opts);

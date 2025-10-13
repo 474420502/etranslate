@@ -214,6 +214,9 @@
         const leftPaneComponent = new LeftPaneCls({
             selectedText,
             onStatus: emitStatus,
+            onThinkContentChange: (hasThink) => {
+                // Think content change callback - no auto-switching
+            },
             onChatSend: (messages) => {
                 // messages may be null -> use selectedText as single user message
                 const msgs = Array.isArray(messages) ? messages : (messages == null ? [{ role: 'user', content: selectedText || '' }] : null);

@@ -71,9 +71,8 @@ const REASONING_MODEL_HINTS = [
     'o4',
     'reason',
     'think',
-    'qwen2.5',
-    'qwen-long',
-    'qwen-plus',
+    'qwen3',
+    'qwen2',
     'claude-3.7-sonnet-thinking',
     'claude-3.7-haiku-thinking',
     'claude-3.6-sonnet-thinking',
@@ -629,7 +628,7 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
     }
 
     state.streamBuffer += chunk;
-    const maxTagLen = 8;
+    const maxTagLen = 12; // Support longer tags like '<reasoning>' (11 chars)
 
     while (true) {
         if (state.isThink) {
@@ -703,19 +702,25 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
             state.isThink = false;
             state.currentThinkTag = null;
             // Debug: Log think mode exit
-            console.debug(`[etranslate] Exited think mode, think content length: ${state.thinkBuffer.length}`);
+            // Exited think mode
             continue;
         } else {
             // Look for opening tags, but be more careful about partial matches
             const idxThink = state.streamBuffer.indexOf('<think>');
             const idxThough = state.streamBuffer.indexOf('<though>');
+            const idxThinking = state.streamBuffer.indexOf('<thinking>');
+            const idxReasoning = state.streamBuffer.indexOf('<reasoning>');
 
             // Check for partial opening tags at the end of buffer
             const partialThink = state.streamBuffer.slice(-7); // '<think>' is 7 chars
             const partialThough = state.streamBuffer.slice(-8); // '<though>' is 8 chars
+            const partialThinking = state.streamBuffer.slice(-10); // '<thinking>' is 10 chars
+            const partialReasoning = state.streamBuffer.slice(-11); // '<reasoning>' is 11 chars
 
             const hasPartialThink = '<think>'.startsWith(partialThink) && partialThink.length > 0 && partialThink !== '<think>';
             const hasPartialThough = '<though>'.startsWith(partialThough) && partialThough.length > 0 && partialThough !== '<though>';
+            const hasPartialThinking = '<thinking>'.startsWith(partialThinking) && partialThinking.length > 0 && partialThinking !== '<thinking>';
+            const hasPartialReasoning = '<reasoning>'.startsWith(partialReasoning) && partialReasoning.length > 0 && partialReasoning !== '<reasoning>';
 
             let startIdx = -1;
             let foundTag = null;
@@ -737,11 +742,27 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
                     startIdx = idxThough;
                     foundTag = 'though';
                 }
+            } else if (idxThinking !== -1 && !hasPartialThinking) {
+                // Validate that this is actually a complete opening tag
+                const charAfterTag = state.streamBuffer[idxThinking + 10]; // '<thinking>' is 10 chars
+                const isValidOpening = charAfterTag === undefined || /\s|[.,!?;:]/.test(charAfterTag) || idxThinking + 10 >= state.streamBuffer.length;
+                if (isValidOpening) {
+                    startIdx = idxThinking;
+                    foundTag = 'thinking';
+                }
+            } else if (idxReasoning !== -1 && !hasPartialReasoning) {
+                // Validate that this is actually a complete opening tag
+                const charAfterTag = state.streamBuffer[idxReasoning + 11]; // '<reasoning>' is 11 chars
+                const isValidOpening = charAfterTag === undefined || /\s|[.,!?;:]/.test(charAfterTag) || idxReasoning + 11 >= state.streamBuffer.length;
+                if (isValidOpening) {
+                    startIdx = idxReasoning;
+                    foundTag = 'reasoning';
+                }
             }
 
             // If we have partial tags at the end, don't process yet
-            if ((hasPartialThink || hasPartialThough) && startIdx === -1) {
-                const keep = Math.max(7, maxTagLen - 1); // Keep enough for '<think>' or '<though>'
+            if ((hasPartialThink || hasPartialThough || hasPartialThinking || hasPartialReasoning) && startIdx === -1) {
+                const keep = Math.max(7, maxTagLen - 1); // Keep enough for '<think>' or '<though>' or longer tags
                 const take = state.streamBuffer.length - keep;
                 if (take > 0) {
                     const visible = state.streamBuffer.slice(0, take);
@@ -754,7 +775,7 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
             }
 
             if (startIdx === -1) {
-                const keep = Math.min(state.streamBuffer.length, (hasPartialThink || hasPartialThough) ? (maxTagLen - 1) : 0);
+                const keep = Math.min(state.streamBuffer.length, (hasPartialThink || hasPartialThough || hasPartialThinking || hasPartialReasoning) ? (maxTagLen - 1) : 0);
                 const take = state.streamBuffer.length - keep;
                 if (take > 0) {
                     const visible = state.streamBuffer.slice(0, take);
@@ -777,7 +798,7 @@ export function processStreamChunk(port, state, chunk, isDisconnected) {
             state.isThink = true;
             state.currentThinkTag = foundTag;
             // Debug: Log think mode entry
-            console.debug(`[etranslate] Entered think mode with tag: ${foundTag}`);
+            // Entered think mode
             continue;
         }
     }
@@ -894,6 +915,11 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                             const ok = processStreamChunk(port, state, delta.content, isDisconnected);
                             if (!ok) return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
                         }
+                        // Handle thinking field in OpenAI format if present
+                        if (delta.thinking && typeof delta.thinking === 'string' && delta.thinking.length > 0) {
+                            state.thinkBuffer += delta.thinking;
+                            safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+                        }
                     }
                 } catch (err) {
                     console.warn('无法解析 SSE data JSON:', payloadText.slice(0, 200), err);
@@ -907,6 +933,16 @@ export async function handleStreamResponseByFormat(response, port, isDisconnecte
                     if (typeof payload.response === 'string' && payload.response.length > 0) {
                         const ok = processStreamChunk(port, state, payload.response, isDisconnected);
                         if (!ok) return { final: state.visibleCumulative, think: state.thinkBuffer || '' };
+                    }
+                    // Handle Ollama think field if present
+                    if (typeof payload.think === 'string' && payload.think.length > 0) {
+                        state.thinkBuffer += payload.think;
+                        safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
+                    }
+                    // Handle thinking field if present (some models use "thinking" instead of "think")
+                    if (typeof payload.thinking === 'string' && payload.thinking.length > 0) {
+                        state.thinkBuffer += payload.thinking;
+                        safePostMessage(port, { think: state.thinkBuffer }, isDisconnected);
                     }
                     if (payload.done) {
                         flushStreamBuffer(state, port, isDisconnected);
