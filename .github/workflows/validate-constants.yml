@@ -1,0 +1,23 @@
+name: Validate constants and prompt templates
+
+on:
+    push:
+        branches: [master]
+    pull_request:
+        branches: [master]
+
+jobs:
+    validate:
+        name: Validate prompt templates
+        runs-on: ubuntu-latest
+        steps:
+            - name: Checkout
+              uses: actions/checkout@v4
+
+            - name: Setup Node.js
+              uses: actions/setup-node@v4
+              with:
+                  node-version: "18"
+
+            - name: Run validations
+              run: node ./scripts/run_all_validations.js
