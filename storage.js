@@ -5,31 +5,23 @@
     const DEFAULT_TARGET_LANG = 'en';
     const DEFAULT_PROMPT_LANGUAGE = 'zh';
 
-    const PROMPT_TEMPLATES = {
-        'zh': [
-            '你是一位专业翻译。将以下文本翻译为 **{{targetLangName}}**，并完美保留原始格式。直接输出译文，不要添加任何额外内容。',
-            '---',
-            '{{text}}'
-        ].join('\n'),
-        'en': [
-            'Translate to **{{targetLangName}}**. Preserve original formatting. Output only the translation.',
-            '---',
-            '{{text}}'
-        ].join('\n'),
-        'ja': [
-            'あなたはプロの翻訳者です。以下のテキストを **{{targetLangName}}** に翻訳し、元のフォーマットを完全に保持してください。翻訳のみを出力し、追加のコンテンツは含めないでください。',
-            '---',
-            '{{text}}'
-        ].join('\n')
+    // Prefer shared constants injected from constants.js (loaded via manifest or background fetch)
+    const _etr = (typeof globalThis !== 'undefined' && globalThis.etr_constants) ? globalThis.etr_constants : null;
+    const PROMPT_TEMPLATES = _etr && _etr.PROMPT_TEMPLATES ? _etr.PROMPT_TEMPLATES : {
+        zh: ['{{text}}'].join('\n'),
+        en: ['{{text}}'].join('\n'),
+        ja: ['{{text}}'].join('\n')
     };
 
     const getDefaultPromptTemplate = (language = DEFAULT_PROMPT_LANGUAGE) => {
+        if (_etr && typeof _etr.getDefaultPromptTemplate === 'function') return _etr.getDefaultPromptTemplate(language);
         return PROMPT_TEMPLATES[language] || PROMPT_TEMPLATES[DEFAULT_PROMPT_LANGUAGE];
     };
 
     const DEFAULT_PROMPT_TEMPLATE = getDefaultPromptTemplate();
 
-    const DEFAULT_OLLAMA_SETTINGS = {
+    // Prefer shared defaults from constants.js when available
+    const DEFAULT_OLLAMA_SETTINGS = _etr && _etr.DEFAULT_OLLAMA_SETTINGS ? _etr.DEFAULT_OLLAMA_SETTINGS : {
         model: 'llama3:latest',
         apiEndpoint: 'http://localhost:11434',
         requestTemplate: '',
@@ -39,7 +31,7 @@
         enable_thinking: false
     };
 
-    const DEFAULT_OPENAI_SETTINGS = {
+    const DEFAULT_OPENAI_SETTINGS = _etr && _etr.DEFAULT_OPENAI_SETTINGS ? _etr.DEFAULT_OPENAI_SETTINGS : {
         model: 'gpt-4o-mini',
         apiEndpoint: 'https://api.openai.com/v1/chat/completions',
         apiKey: '',
@@ -251,8 +243,22 @@
     }
 
     function storageGet(area, keys, callback) {
-        const storageArea = resolveStorageArea(area);
-        if (storageArea) {
+        const MAX_RETRIES = 3;
+        const RETRY_BASE_MS = 150; // exponential backoff base
+
+        const isTransientError = (err) => {
+            if (!err) return false;
+            const msg = (typeof err.message === 'string') ? err.message : String(err);
+            // common transient extension errors
+            return /Extension context invalidated|Context invalidated|Could not establish connection|Timed out/i.test(msg);
+        };
+
+        const tryArea = (areaName, attempt, finalCallback) => {
+            const storageArea = resolveStorageArea(areaName);
+            if (!storageArea) {
+                return finalCallback(new Error('no-area'));
+            }
+
             let called = false;
             try {
                 storageArea.get(keys, (res) => {
@@ -261,43 +267,100 @@
                     try {
                         const lastError = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
                         if (lastError) {
-                            console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.get 出错，回退到 localStorage:', lastError);
-                            storageGetFallback(keys, callback);
-                            return;
+                            if (isTransientError(lastError) && attempt < MAX_RETRIES) {
+                                const delay = RETRY_BASE_MS * Math.pow(2, attempt);
+                                console.warn(`chrome.storage.${areaName}.get transient error, retrying in ${delay}ms:`, lastError);
+                                setTimeout(() => tryArea(areaName, attempt + 1, finalCallback), delay);
+                                return;
+                            }
+                            // non-transient or retries exhausted
+                            console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : areaName) + '.get 出错，' + (attempt < MAX_RETRIES ? '重试失败，' : '') + '回退到下一个方案:', lastError);
+                            return finalCallback(lastError);
                         }
                     } catch (errAccess) {
-                        console.warn('访问 extensionAPI.runtime.lastError 时异常，回退到 localStorage:', errAccess);
-                        storageGetFallback(keys, callback);
-                        return;
+                        console.warn('访问 extensionAPI.runtime.lastError 时异常:', errAccess);
+                        if (attempt < MAX_RETRIES) {
+                            const delay = RETRY_BASE_MS * Math.pow(2, attempt);
+                            setTimeout(() => tryArea(areaName, attempt + 1, finalCallback), delay);
+                            return;
+                        }
+                        return finalCallback(errAccess);
                     }
 
                     try {
-                        if (typeof callback === 'function') callback(res || {});
+                        if (typeof finalCallback === 'function') finalCallback(null, res || {});
                     } catch (cbErr) {
                         console.warn('storageGet 回调执行时出错:', cbErr);
+                        finalCallback(cbErr);
                     }
                 });
 
+                // overall per-attempt timeout
                 const fallbackTimeout = setTimeout(() => {
                     if (!called) {
                         called = true;
-                        console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.get 超时，回退到 localStorage');
-                        storageGetFallback(keys, callback);
+                        console.warn('chrome.storage.' + areaName + '.get 超时，' + (attempt < MAX_RETRIES ? '将重试' : '回退'), attempt);
+                        if (attempt < MAX_RETRIES) {
+                            setTimeout(() => tryArea(areaName, attempt + 1, finalCallback), RETRY_BASE_MS * Math.pow(2, attempt));
+                            return;
+                        }
+                        return finalCallback(new Error('timeout'));
                     }
-                }, 300);
+                }, 500);
 
                 return;
             } catch (err) {
-                console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.get 异常，回退到 localStorage:', err);
+                console.warn('chrome.storage.' + areaName + '.get 异常:', err);
+                if (isTransientError(err) && attempt < MAX_RETRIES) {
+                    const delay = RETRY_BASE_MS * Math.pow(2, attempt);
+                    setTimeout(() => tryArea(areaName, attempt + 1, finalCallback), delay);
+                    return;
+                }
+                return finalCallback(err);
             }
-        }
+        };
 
-        storageGetFallback(keys, callback);
+        // Try preferred area first (usually 'sync'), then fall back to 'local', then to localStorage
+        tryArea(area, 0, (err, res) => {
+            if (!err) {
+                try { if (typeof callback === 'function') callback(res); } catch (cbErr) { console.warn('storageGet 外部回调出错:', cbErr); }
+                return;
+            }
+
+            // If error but we were not already on local, try local area next
+            if (area !== 'local') {
+                console.info('尝试使用 local 存储区，因为在', area, '中读取失败:', err && err.message ? err.message : err);
+                tryArea('local', 0, (err2, res2) => {
+                    if (!err2) {
+                        try { if (typeof callback === 'function') callback(res2); } catch (cbErr) { console.warn('storageGet 外部回调出错:', cbErr); }
+                        return;
+                    }
+                    console.warn('chrome.storage.local 也失败，回退到 localStorage:', err2);
+                    storageGetFallback(keys, callback);
+                });
+                return;
+            }
+
+            // already tried local or no area available -> fallback to localStorage
+            console.warn('chrome.storage.' + area + ' 读取失败，回退到 localStorage:', err);
+            storageGetFallback(keys, callback);
+        });
     }
 
     function storageSet(area, obj, callback) {
-        const storageArea = resolveStorageArea(area);
-        if (storageArea) {
+        const MAX_RETRIES = 3;
+        const RETRY_BASE_MS = 150;
+
+        const isTransientError = (err) => {
+            if (!err) return false;
+            const msg = (typeof err.message === 'string') ? err.message : String(err);
+            return /Extension context invalidated|Context invalidated|Could not establish connection|Timed out/i.test(msg);
+        };
+
+        const tryAreaSet = (areaName, attempt, finalCallback) => {
+            const storageArea = resolveStorageArea(areaName);
+            if (!storageArea) return finalCallback(new Error('no-area'));
+
             let called = false;
             try {
                 storageArea.set(obj, () => {
@@ -306,34 +369,74 @@
                     try {
                         const lastError = extensionAPI && extensionAPI.runtime && extensionAPI.runtime.lastError;
                         if (lastError) {
-                            console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.set 出错，回退到 localStorage:', lastError);
-                            storageSetFallback(obj, callback);
-                            return;
+                            if (isTransientError(lastError) && attempt < MAX_RETRIES) {
+                                const delay = RETRY_BASE_MS * Math.pow(2, attempt);
+                                console.warn(`chrome.storage.${areaName}.set transient error, retrying in ${delay}ms:`, lastError);
+                                setTimeout(() => tryAreaSet(areaName, attempt + 1, finalCallback), delay);
+                                return;
+                            }
+                            console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : areaName) + '.set 出错，回退到下一个方案:', lastError);
+                            return finalCallback(lastError);
                         }
                     } catch (errAccess) {
-                        console.warn('访问 extensionAPI.runtime.lastError 时异常，回退到 localStorage:', errAccess);
-                        storageSetFallback(obj, callback);
-                        return;
+                        console.warn('访问 extensionAPI.runtime.lastError 时异常:', errAccess);
+                        if (attempt < MAX_RETRIES) {
+                            const delay = RETRY_BASE_MS * Math.pow(2, attempt);
+                            setTimeout(() => tryAreaSet(areaName, attempt + 1, finalCallback), delay);
+                            return;
+                        }
+                        return finalCallback(errAccess);
                     }
 
-                    try { if (typeof callback === 'function') callback(); } catch (cbErr) { console.warn('storageSet 回调执行时出错:', cbErr); }
+                    try { if (typeof finalCallback === 'function') finalCallback(null); } catch (cbErr) { console.warn('storageSet 内部回调出错:', cbErr); finalCallback(cbErr); }
                 });
 
                 setTimeout(() => {
                     if (!called) {
                         called = true;
-                        console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.set 超时，回退到 localStorage');
-                        storageSetFallback(obj, callback);
+                        console.warn('chrome.storage.' + areaName + '.set 超时，' + (attempt < MAX_RETRIES ? '将重试' : '回退'), attempt);
+                        if (attempt < MAX_RETRIES) {
+                            setTimeout(() => tryAreaSet(areaName, attempt + 1, finalCallback), RETRY_BASE_MS * Math.pow(2, attempt));
+                            return;
+                        }
+                        return finalCallback(new Error('timeout'));
                     }
-                }, 300);
+                }, 500);
 
                 return;
             } catch (err) {
-                console.warn('chrome.storage.' + (storageArea === extensionAPI.storage.local ? 'local' : area) + '.set 异常，回退到 localStorage:', err);
+                console.warn('chrome.storage.' + areaName + '.set 异常:', err);
+                if (isTransientError(err) && attempt < MAX_RETRIES) {
+                    const delay = RETRY_BASE_MS * Math.pow(2, attempt);
+                    setTimeout(() => tryAreaSet(areaName, attempt + 1, finalCallback), delay);
+                    return;
+                }
+                return finalCallback(err);
             }
-        }
+        };
 
-        storageSetFallback(obj, callback);
+        tryAreaSet(area, 0, (err) => {
+            if (!err) {
+                try { if (typeof callback === 'function') callback(); } catch (cbErr) { console.warn('storageSet 外部回调出错:', cbErr); }
+                return;
+            }
+
+            if (area !== 'local') {
+                console.info('尝试使用 local 存储区写入，因为在', area, '中写入失败:', err && err.message ? err.message : err);
+                tryAreaSet('local', 0, (err2) => {
+                    if (!err2) {
+                        try { if (typeof callback === 'function') callback(); } catch (cbErr) { console.warn('storageSet 外部回调出错:', cbErr); }
+                        return;
+                    }
+                    console.warn('chrome.storage.local 写入也失败，回退到 localStorage:', err2);
+                    storageSetFallback(obj, callback);
+                });
+                return;
+            }
+
+            console.warn('chrome.storage.' + area + ' 写入失败，回退到 localStorage:', err);
+            storageSetFallback(obj, callback);
+        });
     }
 
     const fetchActiveSettings = (callback) => {

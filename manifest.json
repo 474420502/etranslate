@@ -24,6 +24,7 @@
                 "<all_urls>"
             ],
             "js": [
+                "constants.js",
                 "utils.js",
                 "shared_storage.js",
                 "storage.js",

@@ -32,66 +32,68 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const getThinkingEnabled = () => !!(enableThinkingCheckbox && enableThinkingCheckbox.checked);
 
-    const DEFAULT_BASE = 'http://localhost:11434';
-    const DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions';
-    const FALLBACK_MODELS = ['llama3:latest', 'gpt-oss:latest', 'qwen3-coder-30b:latest'];
+    // Local fallbacks; prefer values from shared constants when available.
+    const _etr = (typeof globalThis !== 'undefined' && globalThis.etr_constants) ? globalThis.etr_constants : null;
+    const DEFAULT_BASE = _etr && _etr.DEFAULT_BASE ? _etr.DEFAULT_BASE : 'http://localhost:11434';
+    const DEFAULT_OPENAI_ENDPOINT = _etr && _etr.DEFAULT_OPENAI_ENDPOINT ? _etr.DEFAULT_OPENAI_ENDPOINT : 'https://api.openai.com/v1/chat/completions';
+    const FALLBACK_MODELS = _etr && Array.isArray(_etr.FALLBACK_MODELS) ? _etr.FALLBACK_MODELS : ['llama3:latest', 'gpt-oss:latest', 'qwen3-coder-30b:latest'];
 
-    const DEFAULT_SERVICE_TYPE = 'ollama';
-    const DEFAULT_SOURCE_LANG = 'zh';
-    const DEFAULT_TARGET_LANG = 'en';
-    const DEFAULT_PROMPT_LANGUAGE = 'zh';
+    const DEFAULT_SERVICE_TYPE = _etr && _etr.DEFAULT_COMMON_SETTINGS ? _etr.DEFAULT_COMMON_SETTINGS.serviceType : 'ollama';
+    const DEFAULT_SOURCE_LANG = _etr && _etr.DEFAULT_COMMON_SETTINGS ? _etr.DEFAULT_COMMON_SETTINGS.sourceLang : 'zh';
+    const DEFAULT_TARGET_LANG = _etr && _etr.DEFAULT_COMMON_SETTINGS ? _etr.DEFAULT_COMMON_SETTINGS.targetLang : 'en';
+    const DEFAULT_PROMPT_LANGUAGE = _etr && _etr.DEFAULT_PROMPT_LANGUAGE ? _etr.DEFAULT_PROMPT_LANGUAGE : 'zh';
 
-    const PROMPT_TEMPLATES = {
-        'zh': [
-            '你是一位专业翻译。将以下文本翻译为 **{{targetLangName}}**，并完美保留原始格式。直接输出译文，不要添加任何额外内容。',
-            '---',
-            '{{text}}'
-        ].join('\n'),
-        'en': [
-            'Translate to **{{targetLangName}}**. Preserve original formatting. Output only the translation.',
-            '---',
-            '{{text}}'
-        ].join('\n')
+    // PROMPT_TEMPLATES is read from shared constants when available; keep minimal local fallback.
+    const PROMPT_TEMPLATES = _etr && _etr.PROMPT_TEMPLATES ? _etr.PROMPT_TEMPLATES : {
+        'zh': ['{{text}}'].join('\n'),
+        'en': ['{{text}}'].join('\n')
     };
 
     const getDefaultPromptTemplate = (language = DEFAULT_PROMPT_LANGUAGE) => {
+        if (_etr && typeof _etr.getDefaultPromptTemplate === 'function') return _etr.getDefaultPromptTemplate(language);
         return PROMPT_TEMPLATES[language] || PROMPT_TEMPLATES[DEFAULT_PROMPT_LANGUAGE];
     };
 
     const DEFAULT_PROMPT_TEMPLATE = getDefaultPromptTemplate();
 
-    const createDefaultOllamaSettings = () => ({
-        model: FALLBACK_MODELS[0],
-        apiEndpoint: DEFAULT_BASE,
-        requestTemplate: '',
-        extraHeaders: '',
-        temperature: 0.95,
-        top_k: 40,
-        top_p: 0.9,
-        min_p: 0,
-        presence_penalty: 0,
-        enable_thinking: false,
-        think: false,
-        num_ctx: 32768,
-        num_predict: 32
-    });
+    const createDefaultOllamaSettings = () => {
+        const shared = _etr && _etr.DEFAULT_OLLAMA_SETTINGS ? _etr.DEFAULT_OLLAMA_SETTINGS : {};
+        return Object.assign({
+            model: FALLBACK_MODELS[0],
+            apiEndpoint: DEFAULT_BASE,
+            requestTemplate: '',
+            extraHeaders: '',
+            temperature: 0.95,
+            top_k: 40,
+            top_p: 0.9,
+            min_p: 0,
+            presence_penalty: 0,
+            enable_thinking: false,
+            think: false,
+            num_ctx: 32768,
+            num_predict: 32
+        }, shared);
+    };
 
-    const createDefaultOpenAISettings = () => ({
-        model: 'gpt-4o-mini',
-        apiEndpoint: DEFAULT_OPENAI_ENDPOINT,
-        apiKey: '',
-        requestTemplate: '',
-        extraHeaders: '',
-        temperature: 0.7,
-        top_k: 40,
-        top_p: 0.9,
-        min_p: 0,
-        presence_penalty: 0,
-        enable_thinking: false,
-        think: false,
-        num_ctx: 32768,
-        num_predict: 32
-    });
+    const createDefaultOpenAISettings = () => {
+        const shared = _etr && _etr.DEFAULT_OPENAI_SETTINGS ? _etr.DEFAULT_OPENAI_SETTINGS : {};
+        return Object.assign({
+            model: 'gpt-4o-mini',
+            apiEndpoint: DEFAULT_OPENAI_ENDPOINT,
+            apiKey: '',
+            requestTemplate: '',
+            extraHeaders: '',
+            temperature: 0.7,
+            top_k: 40,
+            top_p: 0.9,
+            min_p: 0,
+            presence_penalty: 0,
+            enable_thinking: false,
+            think: false,
+            num_ctx: 32768,
+            num_predict: 32
+        }, shared);
+    };
 
     let cachedState = {
         serviceType: DEFAULT_SERVICE_TYPE,

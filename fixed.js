@@ -1,12 +1,14 @@
 // fixed.js - 不会频繁变动的通用函数与常量
 
-export const DEFAULT_COMMON_SETTINGS = {
+const _etr_shared_settings = (typeof globalThis !== 'undefined' && globalThis.etr_constants) ? globalThis.etr_constants : null;
+
+export const DEFAULT_COMMON_SETTINGS = _etr_shared_settings && _etr_shared_settings.DEFAULT_COMMON_SETTINGS ? _etr_shared_settings.DEFAULT_COMMON_SETTINGS : {
     serviceType: 'ollama',
     sourceLang: 'zh',
     targetLang: 'en'
 };
 
-export const DEFAULT_OLLAMA_SETTINGS = {
+export const DEFAULT_OLLAMA_SETTINGS = _etr_shared_settings && _etr_shared_settings.DEFAULT_OLLAMA_SETTINGS ? _etr_shared_settings.DEFAULT_OLLAMA_SETTINGS : {
     model: 'llama3:latest',
     apiEndpoint: 'http://localhost:11434',
     requestTemplate: '',
@@ -22,7 +24,7 @@ export const DEFAULT_OLLAMA_SETTINGS = {
     num_predict: 12800
 };
 
-export const DEFAULT_OPENAI_SETTINGS = {
+export const DEFAULT_OPENAI_SETTINGS = _etr_shared_settings && _etr_shared_settings.DEFAULT_OPENAI_SETTINGS ? _etr_shared_settings.DEFAULT_OPENAI_SETTINGS : {
     model: 'gpt-4o-mini',
     apiEndpoint: 'https://api.openai.com/v1/chat/completions',
     apiKey: '',
@@ -39,22 +41,18 @@ export const DEFAULT_OPENAI_SETTINGS = {
     num_predict: 12800
 };
 
-export const DEFAULT_PROMPT_LANGUAGE = 'zh';
+export const DEFAULT_PROMPT_LANGUAGE = (typeof globalThis !== 'undefined' && globalThis.etr_constants && globalThis.etr_constants.DEFAULT_PROMPT_LANGUAGE) ? globalThis.etr_constants.DEFAULT_PROMPT_LANGUAGE : 'zh';
 
-export const PROMPT_TEMPLATES = {
-    'zh': [
-        '你是一位专业翻译。将以下文本翻译为 **{{targetLangName}}**，并完美保留原始格式。直接输出译文，不要添加任何额外内容。',
-        '---',
-        '{{text}}'
-    ].join('\n'),
-    'en': [
-        'Translate to **{{targetLangName}}**. Preserve original formatting. Output only the translation.',
-        '---',
-        '{{text}}'
-    ].join('\n')
+// Prefer shared constants if available; else fall back to local definitions.
+const _etr_shared = (typeof globalThis !== 'undefined' && globalThis.etr_constants) ? globalThis.etr_constants : null;
+
+export const PROMPT_TEMPLATES = _etr_shared ? _etr_shared.PROMPT_TEMPLATES : {
+    'zh': ['{{text}}'].join('\n'),
+    'en': ['{{text}}'].join('\n')
 };
 
 export const getDefaultPromptTemplate = (language = DEFAULT_PROMPT_LANGUAGE) => {
+    if (_etr_shared && typeof _etr_shared.getDefaultPromptTemplate === 'function') return _etr_shared.getDefaultPromptTemplate(language);
     return PROMPT_TEMPLATES[language] || PROMPT_TEMPLATES[DEFAULT_PROMPT_LANGUAGE];
 };
 

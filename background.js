@@ -10,6 +10,54 @@ import {
     MIN_NUM_PREDICT
 } from './fixed.js';
 
+// Ensure constants.js is executed in the service worker global scope so that
+// globalThis.etr_constants is available to module code. We fetch the file and
+// execute it via Function. This is safe because we load our own extension file.
+async function loadConstants() {
+    try {
+        const url = chrome.runtime.getURL('constants.js');
+        const res = await fetch(url);
+        if (!res.ok) {
+            console.warn('无法获取 constants.js:', res.status);
+            console.warn('[etranslate] constants.js fetch failed. Background will continue using local fallbacks. Check that constants.js is packaged and accessible.');
+            return;
+        }
+        const txt = await res.text();
+        // Execute in global scope
+        try {
+            console.info('[etranslate] constants.js fetched, executing in service worker global scope...');
+            (new Function(txt))();
+            console.info('[etranslate] constants.js executed.');
+        } catch (execErr) {
+            console.warn('[etranslate] 执行 constants.js 时出错:', execErr);
+            // let caller handle absence of etr_constants via fallback, but provide a clear hint
+            return;
+        }
+    } catch (e) {
+        console.warn('加载 constants.js 失败:', e);
+        console.warn('[etranslate] constants.js could not be loaded/executed in the background. Extension will fall back to local defaults.');
+    }
+}
+
+// Load constants asynchronously (do not use top-level await to avoid
+// Service Worker registration issues on some Chrome versions).
+loadConstants().then(() => {
+    // After attempting to load, validate that the shared constants were initialized.
+    try {
+        const has = (typeof globalThis !== 'undefined' && !!globalThis.etr_constants);
+        if (!has) {
+            console.warn('[etranslate] 注意: constants.js 未在 service worker 中初始化 globalThis.etr_constants。扩展将使用各处的本地回退值（如 {{text}} 占位符）。如果你遇到默认模板为空或为占位符，检查 constants.js 是否可访问并且没有语法错误。');
+        } else {
+            console.info('[etranslate] shared constants (etr_constants) available in background.');
+        }
+    } catch (checkErr) {
+        console.warn('[etranslate] 在检查 constants 初始化时出错:', checkErr);
+    }
+}).catch((e) => {
+    console.warn('加载 constants.js 失败（异步）:', e);
+    console.warn('[etranslate] constants.js 异步加载失败，extension 将使用本地回退，请检查运行时日志。');
+});
+
 const SIDE_PANEL_PATH = 'panel.html';
 
 let actionClickBound = false;
