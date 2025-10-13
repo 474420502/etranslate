@@ -79,7 +79,7 @@
             this._chatSendBtn = document.createElement('button');
             this._chatSendBtn.type = 'button';
             this._chatSendBtn.textContent = '发送';
-            this._chatSendBtn.style.cssText = 'flex:1 1 auto; padding:10px; border-radius:10px; background:rgba(76,143,255,0.95); color:#fff; border:none; cursor:pointer;';
+            this._chatSendBtn.style.cssText = 'flex:1 1 auto; padding:8px; border-radius:10px; background:rgba(76,143,255,0.95); color:#fff; border:none; cursor:pointer;';
             chatBtnRow.appendChild(this._chatSendBtn);
 
             this._chatView.appendChild(chatHeader);
@@ -91,7 +91,7 @@
             this._thinkView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:4px 8px 12px;';
 
             this._thinkToolbar = document.createElement('div');
-            this._thinkToolbar.style.cssText = 'display:flex; gap:6px; align-items:center; justify-content:flex-start; padding:2px 0 4px;';
+            this._thinkToolbar.style.cssText = 'display:flex; gap:4px; align-items:center; justify-content:flex-start; padding:2px 0 4px;';
 
             this._thinkCopyBtn = this._createToolbarBtn('复制');
             this._thinkDownloadBtn = this._createToolbarBtn('下载日志');
