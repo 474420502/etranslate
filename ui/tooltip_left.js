@@ -56,13 +56,13 @@
             // Chat view will be a separate tab - build the chat view container now
             this._chatView = document.createElement('div');
             this._chatView.className = 'etr-chat';
-            this._chatView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:8px; gap:10px;';
+            this._chatView.style.cssText = 'display:none; flex-direction:column; flex:1 1 auto; min-height:0; padding:2px; gap:2px;';
             const chatHeader = document.createElement('div');
             chatHeader.textContent = 'Chat - 输入要发送的内容';
-            chatHeader.style.cssText = 'font-size:12px; color:rgba(220,220,230,0.85); margin-bottom:4px;';
+            chatHeader.style.cssText = 'font-size:12px; color:rgba(220,220,230,0.85); margin-bottom:2px;';
 
             const chatForm = document.createElement('div');
-            chatForm.style.cssText = 'display:flex; flex-direction:column; flex:1 1 auto; min-height:0; gap:8px;';
+            chatForm.style.cssText = 'display:flex; flex-direction:column; flex:1 1 auto; min-height:0; gap:4px;';
 
             this._chatUserInput = document.createElement('textarea');
             this._chatUserInput.placeholder = '直接输入文本即可，无需 JSON。';
@@ -75,7 +75,20 @@
             this._chatSendBtn = document.createElement('button');
             this._chatSendBtn.type = 'button';
             this._chatSendBtn.textContent = '发送';
-            this._chatSendBtn.style.cssText = 'flex:1 1 auto; padding:8px; border-radius:10px; background:rgba(76,143,255,0.95); color:#fff; border:none; cursor:pointer;';
+            this._chatSendBtn.style.cssText = `
+            flex: 0 0 auto;
+            width: 100%;   
+            padding: 4px 8px;  
+            border-radius: 8px;  
+            background: #4C8FFF;  
+            color: #ffffff;
+            border: none;
+            cursor: pointer;
+            font-size: 14px;  
+            font-weight: 500; 
+            line-height: 1.5;
+            transition: background-color 0.2s ease;  
+        `;
             chatBtnRow.appendChild(this._chatSendBtn);
 
             this._chatView.appendChild(chatHeader);
