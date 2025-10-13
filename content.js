@@ -317,6 +317,13 @@ function showIcon(selectedText, position, { autoExpand } = {}) {
     }
     currentIconMeta = { placement, anchor: position ? { ...position } : null, selectedText };
 
+    // Remember last selection so the context-menu "show tooltip" can recreate it
+    try {
+        lastSelectionText = typeof selectedText === 'string' ? selectedText.trim() : String(selectedText || '');
+    } catch (e) {
+        lastSelectionText = '';
+    }
+
     const handleIconClick = () => {
         if (currentPanel) return;
         const panel = openTooltip(selectedText, position, { expandIcon: true });
