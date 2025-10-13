@@ -56,7 +56,7 @@
             this._histLabel.style.cssText = 'font-size:11px; color:rgba(240,240,240,0.72); white-space:nowrap;';
             this._histLabel.textContent = '历史:';
             this._historySelect = document.createElement('select');
-            this._historySelect.style.cssText = 'flex:0 0 auto; max-width:48%; font-size:12px; padding:2px 6px; background:rgba(0,0,0,0.12); color:#fff; border:1px solid rgba(255,255,255,0.12); border-radius:6px;';
+            this._historySelect.style.cssText = 'flex:0 0 auto; max-width:40%; font-size:12px; padding:2px 6px; background:rgba(0,0,0,0.12); color:#fff; border:1px solid rgba(255,255,255,0.12); border-radius:6px;';
             // start hidden until we have history
             this._histLabel.style.display = 'none';
             this._historySelect.style.display = 'none';
@@ -174,9 +174,7 @@
         }
 
         destroy() {
-            this._collapseBtn.removeEventListener('pointerdown', this._onPointerDown);
             this._collapseBtn.removeEventListener('click', this._onClick);
-            this._collapseBtn.removeEventListener('keydown', this._onKeydown);
             if (this._retryBtn && this._onRetryClick) {
                 this._retryBtn.removeEventListener('click', this._onRetryClick);
             }

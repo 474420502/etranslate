@@ -336,41 +336,6 @@ export function buildPrompt(text, targetLang, sourceLang, template) {
     return output;
 }
 
-// export function buildPrompt(text, targetLang, sourceLang) {
-//     const langDisplay = (lang) => {
-//         if (!lang) return 'the target language';
-//         if (lang === 'zh' || lang === 'zh-CN') return 'Simplified Chinese';
-//         if (lang === 'zh-TW' || lang === 'zh-Hant') return 'Traditional Chinese';
-//         if (lang === 'en') return 'English';
-//         if (lang === 'ja') return 'Japanese';
-//         return lang;
-//     };
-
-//     const targetName = langDisplay(targetLang);
-
-//     const res = `You are an expert translator.
-
-// Return only a single JSON object and nothing else. The JSON must follow this template:
-// [
-//     { "tr_content": "...", "score": 0 },
-//     { "tr_content": "...", "score": 0 },
-//     { "tr_content": "...", "score": 0 }
-// ]
-
-
-// Instructions:
-// - Identify the input language automatically.
-// - Provide exactly three distinct translation options inside the "translations" array, preserving the original meaning and order of ideas.
-// - For each option, set "tr_content" to the translation text in the target language and "score" to an integer between 0 and 100 reflecting accuracy and fluency.
-// - "score" should reflect both accuracy and fluency.
-// Target Language: ${targetName}
-
-// Source text:
-// ${text}`;
-
-//     return res;
-// }
-
 export async function loadSettings() {
     const keys = [
         'serviceType',

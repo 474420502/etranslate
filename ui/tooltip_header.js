@@ -22,8 +22,8 @@
 
             this._closeBtn = document.createElement('button');
             this._closeBtn.type = 'button';
-            this._closeBtn.innerHTML = '&times;';
-            this._closeBtn.style.cssText = 'border:none; background:transparent; color:rgba(255,255,255,0.72); font-size:22px; width:32px; height:32px; border-radius:8px; cursor:pointer; transition:background 0.18s ease, color 0.18s ease;';
+            this._closeBtn.textContent = '×';
+            this._closeBtn.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;border:none;background:transparent;color:rgba(255,255,255,0.72);font-size:20px;width:32px;height:32px;border-radius:8px;cursor:pointer;transition:background 0.18s ease,color 0.18s ease;line-height:1;padding:0;';
 
             this._header.appendChild(this._titleWrap);
             this._header.appendChild(this._closeBtn);

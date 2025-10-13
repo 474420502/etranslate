@@ -1,15 +1,10 @@
 // background.js - 后台脚本，处理 Ollama API 调用（支持流式转发）
 
 import {
-    DEFAULT_SETTINGS,
-    sanitizeBaseUrl,
     resolveFetchUrl,
     buildPrompt,
     loadSettings,
     safePostMessage,
-    createStreamState,
-    processStreamChunk,
-    handleStreamResponse,
     handleStreamResponseByFormat,
     computeAdaptiveNumPredict,
     MIN_NUM_PREDICT
@@ -238,10 +233,6 @@ chrome.runtime.onConnect.addListener((port) => {
                 try { abortController.abort(); } catch (e) { }
             }
             abortController = new AbortController();
-
-            const startTime = Date.now();
-            let firstChunkTime = null;
-            let watchdogTimer = null;
 
             // fetchUrl is now apiUrl
 
