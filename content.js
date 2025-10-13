@@ -696,7 +696,7 @@ if (typeof chrome !== 'undefined' && chrome && chrome.runtime && chrome.runtime.
                     const anchor = lastMouse && typeof lastMouse.x === 'number' && typeof lastMouse.y === 'number'
                         ? { pageX: lastMouse.x, pageY: lastMouse.y }
                         : null;
-                    createTooltip(lastSelectionText, anchor, true);
+                    createTooltip(lastSelectionText, anchor, { restoreOnly: true });
                     if (typeof sendResponse === 'function') {
                         sendResponse({ ok: true });
                     }

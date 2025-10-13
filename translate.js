@@ -39,7 +39,7 @@
     };
 
     async function translateText(text, onPartial, onDebug, options = {}) {
-        console.log('[etranslate] translateText开始执行, 文本长度:', text.length);
+
         return new Promise((resolve, reject) => {
             fetchActiveSettingsCached((settings) => {
                 let port = null;
@@ -143,7 +143,7 @@
 
     // startTranslation orchestration kept here so UI can call it
     async function startTranslation(tooltip, opts = {}) {
-        console.log('[etranslate] startTranslation开始执行');
+
         const statusSpan = tooltip.statusSpan;
         const resultBlock = tooltip.resultBlock;
         const selectedText = tooltip.dataset.selectedText || '';
@@ -370,6 +370,18 @@
                 statusSpan.textContent = '翻译完成';
                 statusSpan.style.color = '#188038';
             }
+
+            // Persist last translation and maintain a short in-memory history so the UI can restore
+            try {
+                const last = { selectedText: selectedText || '', final: final || '', think: think || '', time: Date.now() };
+                try { window.etr_lastTranslation = last; } catch (e) { /* ignore */ }
+                try {
+                    if (!Array.isArray(window.etr_translationHistory)) window.etr_translationHistory = [];
+                    window.etr_translationHistory.unshift(last);
+                    // keep short history
+                    if (window.etr_translationHistory.length > 20) window.etr_translationHistory.length = 20;
+                } catch (e) { /* ignore */ }
+            } catch (e) { /* ignore persistence errors */ }
 
         } catch (error) {
             if (!document.body.contains(tooltip)) return;

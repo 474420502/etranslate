@@ -518,7 +518,7 @@
             });
         };
 
-        panel._retryButton = rightPaneComponent.retryButton || null;
+    panel._retryButton = rightPaneComponent.retryButton || null;
         if (typeof rightPaneComponent.setRetryHandler === 'function') {
             rightPaneComponent.setRetryHandler(() => {
                 if (panel.isTranslating) return;
@@ -528,7 +528,42 @@
             panel._retryButton.disabled = false;
         }
 
-        triggerTranslation();
+        // If caller requested restore-only (from context menu), populate UI from last translation and skip re-translation
+        try {
+            const restoreOnly = !!(options && options.restoreOnly);
+            if (restoreOnly) {
+                // Populate result and think from in-memory cache if available
+                try {
+                    const last = (window && window.etr_lastTranslation) ? window.etr_lastTranslation : null;
+                    if (last) {
+                        if (resultBlock) resultBlock.textContent = last.final || '无翻译内容';
+                        try { if (panel.thinkPre) panel.thinkPre.textContent = last.think || ''; } catch (e) { }
+                        try { panel.dataset.selectedText = last.selectedText || panel.dataset.selectedText || ''; } catch (e) { }
+                        if (statusSpan) {
+                            statusSpan.textContent = '已恢复 · ' + (new Date(last.time)).toLocaleString();
+                            statusSpan.style.color = '#188038';
+                        }
+                    } else {
+                        // No in-memory last translation: if history exists, show the first item
+                        const hist = (window && Array.isArray(window.etr_translationHistory)) ? window.etr_translationHistory : null;
+                        if (hist && hist.length > 0) {
+                            const first = hist[0];
+                            if (resultBlock) resultBlock.textContent = first.final || '无翻译内容';
+                            try { if (panel.thinkPre) panel.thinkPre.textContent = first.think || ''; } catch (e) { }
+                            try { panel.dataset.selectedText = first.selectedText || panel.dataset.selectedText || ''; } catch (e) { }
+                            if (statusSpan) {
+                                statusSpan.textContent = '已恢复 · ' + (new Date(first.time)).toLocaleString();
+                                statusSpan.style.color = '#188038';
+                            }
+                        }
+                    }
+                } catch (e) { /* ignore restore errors */ }
+            } else {
+                triggerTranslation();
+            }
+        } catch (e) {
+            try { triggerTranslation(); } catch (ee) { }
+        }
 
         panel.ensureVisible = ensureVisible;
 
