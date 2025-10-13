@@ -58,9 +58,9 @@ export const getDefaultPromptTemplate = (language = DEFAULT_PROMPT_LANGUAGE) => 
 
 export const DEFAULT_PROMPT_TEMPLATE = getDefaultPromptTemplate();
 
-export const MIN_NUM_PREDICT = 512;
+export const MIN_NUM_PREDICT = (_etr_shared_settings && typeof _etr_shared_settings.MIN_NUM_PREDICT === 'number') ? _etr_shared_settings.MIN_NUM_PREDICT : 512;
 
-const REASONING_MODEL_HINTS = [
+const REASONING_MODEL_HINTS = (_etr_shared_settings && Array.isArray(_etr_shared_settings.REASONING_MODEL_HINTS)) ? _etr_shared_settings.REASONING_MODEL_HINTS : [
     'deepseek-r1',
     'deepseek-r0',
     'deepseek-reasoner',
@@ -128,27 +128,11 @@ export function computeAdaptiveNumPredict({
     return Math.max(MIN_NUM_PREDICT, Math.round(desired));
 }
 
-export const DEFAULT_SETTINGS = {
-    model: DEFAULT_OLLAMA_SETTINGS.model,
-    sourceLang: DEFAULT_COMMON_SETTINGS.sourceLang,
-    targetLang: DEFAULT_COMMON_SETTINGS.targetLang,
-    apiEndpoint: DEFAULT_OLLAMA_SETTINGS.apiEndpoint,
-    serviceType: DEFAULT_COMMON_SETTINGS.serviceType,
-    extraHeaders: DEFAULT_OLLAMA_SETTINGS.extraHeaders,
-    apiKey: DEFAULT_OPENAI_SETTINGS.apiKey,
-    requestTemplate: DEFAULT_OPENAI_SETTINGS.requestTemplate,
-    temperature: DEFAULT_OLLAMA_SETTINGS.temperature,
-    top_k: DEFAULT_OLLAMA_SETTINGS.top_k,
-    top_p: DEFAULT_OLLAMA_SETTINGS.top_p,
-    min_p: DEFAULT_OLLAMA_SETTINGS.min_p,
-    presence_penalty: DEFAULT_OLLAMA_SETTINGS.presence_penalty,
-    enable_thinking: DEFAULT_OLLAMA_SETTINGS.enable_thinking,
-    think: DEFAULT_OLLAMA_SETTINGS.think,
-    num_ctx: DEFAULT_OLLAMA_SETTINGS.num_ctx,
-    num_predict: DEFAULT_OLLAMA_SETTINGS.num_predict,
-    promptTemplate: DEFAULT_PROMPT_TEMPLATE,
-    debugMode: false
-};
+// DEFAULT_SETTINGS was previously exported as a convenience default object,
+// but it is not referenced anywhere in the repository anymore. Keep the
+// per-module defaults (DEFAULT_OLLAMA_SETTINGS, DEFAULT_OPENAI_SETTINGS,
+// DEFAULT_COMMON_SETTINGS) available; consumers should derive their active
+// settings via `deriveSettingsFromStorage` or the storage helpers.
 
 const extensionAPI = (() => {
     if (typeof chrome !== 'undefined' && chrome) return chrome;
@@ -156,7 +140,7 @@ const extensionAPI = (() => {
     return null;
 })();
 
-const STORAGE_FALLBACK_PREFIX = 'etranslate:settings:';
+const STORAGE_FALLBACK_PREFIX = (_etr_shared_settings && typeof _etr_shared_settings.STORAGE_FALLBACK_PREFIX === 'string') ? _etr_shared_settings.STORAGE_FALLBACK_PREFIX : 'etranslate:settings:';
 
 function getStorageArea(preferred = 'sync') {
     if (!extensionAPI || !extensionAPI.storage) return null;

@@ -12,9 +12,9 @@ let currentIconMeta = null;
 // 1) 选区稳定延迟: 避免无意快速划过触发
 let STABLE_DELAY_MS = 160;
 // 2) 最大翻译长度: 超出则不创建 tooltip / 不发起翻译
-const MAX_TRANSLATE_LENGTH = 25600;
+const MAX_TRANSLATE_LENGTH = (typeof globalThis !== 'undefined' && globalThis.etr_constants && typeof globalThis.etr_constants.MAX_TRANSLATE_LENGTH === 'number') ? globalThis.etr_constants.MAX_TRANSLATE_LENGTH : 25600;
 // 3) 自动翻译速率限制: 每秒最多自动翻译次数
-const MAX_AUTO_TRANSLATE_PER_SEC = 1; // 用户指定
+const MAX_AUTO_TRANSLATE_PER_SEC = (typeof globalThis !== 'undefined' && globalThis.etr_constants && typeof globalThis.etr_constants.MAX_AUTO_TRANSLATE_PER_SEC === 'number') ? globalThis.etr_constants.MAX_AUTO_TRANSLATE_PER_SEC : 1; // 用户指定
 
 // 与上述控制相关的运行态变量
 let selectionStableTimer = null;
@@ -25,8 +25,8 @@ let autoTranslateTimestamps = []; // 过去 1 秒内已执行的自动翻译时�
 // 新增：鼠标容错变量
 let lastMousedownPosition = null; // { x, y, time }
 let lastMousedownTarget = null; // 记录 mousedown 的目标元素
-const MIN_SELECTION_DISTANCE = 5; // 最小选区移动距离（像素），避免误触
-const MAX_SELECTION_TIME = 2000; // 最大选区时间（毫秒），避免长时间拖拽
+const MIN_SELECTION_DISTANCE = (typeof globalThis !== 'undefined' && globalThis.etr_constants && typeof globalThis.etr_constants.MIN_SELECTION_DISTANCE === 'number') ? globalThis.etr_constants.MIN_SELECTION_DISTANCE : 5; // 最小选区移动距离（像素），避免误触
+const MAX_SELECTION_TIME = (typeof globalThis !== 'undefined' && globalThis.etr_constants && typeof globalThis.etr_constants.MAX_SELECTION_TIME === 'number') ? globalThis.etr_constants.MAX_SELECTION_TIME : 2000; // 最大选区时间（毫秒），避免长时间拖拽
 
 // reuse utilities loaded from utils.js
 let { throttle, debounce, getViewportState, clampToViewport, isRectFullyVisible, getSelectionRect, resolveAnchorPoint, lastMouse } = window.etr_utils || {};
@@ -176,8 +176,8 @@ if (storageChangeEvent && typeof storageChangeEvent.addListener === 'function') 
     });
 }
 
-const ICON_SIZE = 32;
-const ICON_MARGIN = 8;
+const ICON_SIZE = (typeof globalThis !== 'undefined' && globalThis.etr_constants && typeof globalThis.etr_constants.ICON_SIZE === 'number') ? globalThis.etr_constants.ICON_SIZE : 32;
+const ICON_MARGIN = (typeof globalThis !== 'undefined' && globalThis.etr_constants && typeof globalThis.etr_constants.ICON_MARGIN === 'number') ? globalThis.etr_constants.ICON_MARGIN : 8;
 
 function dismissUI(options = {}) {
     const { clearSelection = false } = options || {};

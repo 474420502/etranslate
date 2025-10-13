@@ -32,6 +32,69 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const getThinkingEnabled = () => !!(enableThinkingCheckbox && enableThinkingCheckbox.checked);
 
+    // Debug banner: if constants are missing (service worker failed to load constants.js)
+    // and debug mode is on (either via saved debugMode setting or forced flag), show a prominent banner.
+    const showConstantsDebugBannerIfNeeded = () => {
+        try {
+            const haveConstants = !!(typeof globalThis !== 'undefined' && globalThis.etr_constants);
+            const urlFlag = (typeof location !== 'undefined' && location.search && location.search.indexOf('etr_debug=1') >= 0);
+            const forced = (function () { try { return window.localStorage && window.localStorage.getItem('etr_debug_force') === '1'; } catch (e) { return false; } })();
+            const debugCheckboxState = debugModeCheckbox && debugModeCheckbox.checked;
+            if (!haveConstants && (urlFlag || forced || debugCheckboxState)) {
+                const bannerId = 'etr-constants-missing-banner';
+                if (document.getElementById(bannerId)) return;
+                const banner = document.createElement('div');
+                banner.id = bannerId;
+                banner.style.cssText = 'background:#ffecea;color:#611a15;padding:10px;border:1px solid #f5c2bf;margin:8px 0;font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;';
+                const text = document.createElement('div');
+                text.textContent = '警告: 未能初始化 shared constants (globalThis.etr_constants)，界面将使用回退值。请检查打包/加载顺序。';
+                const actions = document.createElement('div');
+                actions.style.cssText = 'display:flex;gap:8px;align-items:center;';
+                const persistBtn = document.createElement('button');
+                persistBtn.textContent = '始终显示';
+                persistBtn.title = '在本地保存，强制在打开面板时显示此警告';
+                persistBtn.onclick = () => { try { window.localStorage.setItem('etr_debug_force', '1'); persistBtn.disabled = true; } catch (e) { /* ignore */ } };
+                const closeBtn = document.createElement('button');
+                closeBtn.textContent = '关闭';
+                closeBtn.onclick = () => { try { banner.remove(); } catch (e) { /* ignore */ } };
+                actions.appendChild(persistBtn);
+                actions.appendChild(closeBtn);
+                banner.appendChild(text);
+                banner.appendChild(actions);
+                const container = document.body || document.documentElement;
+                if (container && container.firstChild) container.insertBefore(banner, container.firstChild);
+                console.warn('etr: constants missing (popup)');
+            }
+        } catch (e) { /* ignore */ }
+    };
+
+    // Run the debug banner check immediately so the UI shows the warning if needed.
+    try { showConstantsDebugBannerIfNeeded(); } catch (e) { /* ignore */ }
+
+    // Sync the debug checkbox with localStorage.etr_debug_force so users can persist the banner via UI.
+    try {
+        try {
+            if (window.localStorage && typeof window.localStorage.getItem === 'function') {
+                const forced = window.localStorage.getItem('etr_debug_force') === '1';
+                if (debugModeCheckbox) debugModeCheckbox.checked = forced || false;
+            }
+        } catch (e) { /* ignore */ }
+
+        if (debugModeCheckbox) {
+            debugModeCheckbox.addEventListener('change', (ev) => {
+                try {
+                    if (!window.localStorage) return;
+                    if (ev && ev.currentTarget && ev.currentTarget.checked) {
+                        window.localStorage.setItem('etr_debug_force', '1');
+                    } else {
+                        window.localStorage.removeItem('etr_debug_force');
+                    }
+                } catch (e) { /* ignore */ }
+                try { showConstantsDebugBannerIfNeeded(); } catch (e) { /* ignore */ }
+            });
+        }
+    } catch (e) { /* ignore */ }
+
     // Local fallbacks; prefer values from shared constants when available.
     const _etr = (typeof globalThis !== 'undefined' && globalThis.etr_constants) ? globalThis.etr_constants : null;
     const DEFAULT_BASE = _etr && _etr.DEFAULT_BASE ? _etr.DEFAULT_BASE : 'http://localhost:11434';

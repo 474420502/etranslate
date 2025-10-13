@@ -176,6 +176,25 @@
     </div>
   </div>
   <script src="constants.js"></script>
+  <script>
+    // Immediate check: if constants failed to initialize and debug mode is requested,
+    // show a prominent warning at top of the page so developers notice packaging/load-order issues.
+    (function () {
+      try {
+        const haveConstants = !!(window.etr_constants || (typeof globalThis !== 'undefined' && globalThis.etr_constants));
+        const urlFlag = typeof location !== 'undefined' && location.search && location.search.indexOf('etr_debug=1') >= 0;
+        const lsFlag = (function () { try { return window.localStorage && window.localStorage.getItem('etr_debug_force') === '1'; } catch (e) { return false; } })();
+        if (!haveConstants && (urlFlag || lsFlag)) {
+          const w = document.createElement('div');
+          w.id = 'etr-constants-warning';
+          w.style.cssText = 'background:#fff4e5;color:#5a1b00;padding:10px;border-left:4px solid #ff6b3a;font-size:13px;margin:8px;';
+          w.textContent = '警告: 未能从 constants.js 初始化共享常量 (globalThis.etr_constants)。界面将使用回退值。请检查打包/加载顺序。';
+          document.body.insertBefore(w, document.body.firstChild);
+          console.warn('etr: constants missing (panel)');
+        }
+      } catch (e) { /* ignore in production */ }
+    })();
+  </script>
   <script src="shared_storage.js"></script>
   <script src="popup.js"></script>
 </body>

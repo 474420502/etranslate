@@ -1,6 +1,6 @@
 // shared_storage.js - central localStorage fallback helpers used by content/popup contexts
 (function () {
-    const STORAGE_PREFIX = 'etranslate:';
+    const STORAGE_PREFIX = (typeof globalThis !== 'undefined' && globalThis.etr_constants && globalThis.etr_constants.STORAGE_PREFIX) ? globalThis.etr_constants.STORAGE_PREFIX : 'etranslate:';
 
     function storageGetFallbackImpl(keys, callback) {
         try {

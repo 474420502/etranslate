@@ -46,7 +46,9 @@ export function buildOpenAIRequest(settings) {
     }
 
     // --- 3. 构建请求体 (使用模板，提供最大灵活性) ---
-    const defaultTemplate = `{
+    // Prefer centralized request template if available
+    const _etr = (typeof globalThis !== 'undefined' && globalThis.etr_constants) ? globalThis.etr_constants : {};
+    const defaultTemplate = requestTemplate || _etr.DEFAULT_OPENAI_REQUEST_TEMPLATE || `{
         "model": "{{model}}",
         "messages": [
             { "role": "user", "content": {{prompt}} }

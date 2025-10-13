@@ -71,6 +71,53 @@
 
     const FALLBACK_MODELS = ['llama3:latest', 'gpt-oss:latest', 'qwen3-coder-30b:latest'];
 
+    // UI / runtime constants (candidates for centralization)
+    const STORAGE_PREFIX = 'etranslate:';
+    // UI-local values (left in their modules by default): MOUSE_THROTTLE_MS, ICON_SIZE, ICON_MARGIN
+    const MAX_TRANSLATE_LENGTH = 25600;
+    const MAX_AUTO_TRANSLATE_PER_SEC = 1;
+    const MIN_SELECTION_DISTANCE = 5;
+    const MAX_SELECTION_TIME = 2000;
+
+    // OpenAI / request-related defaults that were previously local
+    const DEFAULT_OPENAI_REQUEST_TEMPLATE = `{
+        "model": "{{model}}",
+        "messages": [
+            { "role": "user", "content": {{prompt}} }
+        ],
+        "stream": {{stream}},
+        "temperature": {{temperature}},
+        "top_p": {{top_p}},
+        "max_tokens": {{num_predict}},
+        "presence_penalty": {{presence_penalty}},
+        "min_p": {{min_p}}
+    }`;
+
+    // Storage fallback prefix used by some modules
+    const STORAGE_FALLBACK_PREFIX = 'etranslate:settings:';
+
+    // Other library-level defaults
+    const MIN_NUM_PREDICT = 512;
+
+    const REASONING_MODEL_HINTS = [
+        'deepseek-r1',
+        'deepseek-r0',
+        'deepseek-reasoner',
+        'o1',
+        'o3',
+        'o4',
+        'reason',
+        'think',
+        'qwen3',
+        'qwen2',
+        'claude-3.7-sonnet-thinking',
+        'claude-3.7-haiku-thinking',
+        'claude-3.6-sonnet-thinking',
+        'gemini-1.5-pro-exp',
+        'gemini-1.5-flash-thinking',
+        'gemini-2.0-flash-thinking'
+    ];
+
     const etr_constants = {
         PROMPT_TEMPLATES,
         DEFAULT_PROMPT_LANGUAGE,
@@ -82,6 +129,18 @@
         DEFAULT_BASE,
         DEFAULT_OPENAI_ENDPOINT,
         FALLBACK_MODELS
+        ,
+        // added UI constants
+        STORAGE_PREFIX,
+        MAX_TRANSLATE_LENGTH,
+        MAX_AUTO_TRANSLATE_PER_SEC,
+        MIN_SELECTION_DISTANCE,
+        MAX_SELECTION_TIME,
+        // added OpenAI/request and misc defaults
+        DEFAULT_OPENAI_REQUEST_TEMPLATE,
+        STORAGE_FALLBACK_PREFIX,
+        MIN_NUM_PREDICT,
+        REASONING_MODEL_HINTS
     };
 
     if (root) root.etr_constants = etr_constants;

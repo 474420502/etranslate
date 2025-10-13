@@ -10,8 +10,10 @@
 
     const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj || {}, key);
 
-    // Reasoning model hints (copied from fixed.js)
-    const REASONING_MODEL_HINTS = [
+    // Prefer centralized REASONING_MODEL_HINTS when available to avoid
+    // duplicated lists across modules.
+    const _etr = (typeof globalThis !== 'undefined' && globalThis.etr_constants) ? globalThis.etr_constants : null;
+    const REASONING_MODEL_HINTS = (_etr && Array.isArray(_etr.REASONING_MODEL_HINTS)) ? _etr.REASONING_MODEL_HINTS : [
         'deepseek-r1',
         'deepseek-r0',
         'deepseek-reasoner',
